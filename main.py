@@ -1,8 +1,6 @@
 """
 Steam Helper Bot — Telegram-бот для статистики Steam-профилей.
-Просто кидай ссылку на профиль или SteamID — бот сам ответит.
-Команды: /steam, /games, /report, /friends, /online, /inventory,
-         /wrapped, /compare, /help
+Просто кидай ссылку — бот сам ответит.
 """
 
 import asyncio
@@ -49,9 +47,6 @@ PRICE_DELAY = 0.4
 MARKET_DELAY = 1.5
 
 
-# ============================================================
-# STEAM API
-# ============================================================
 class SteamAPI:
     BASE = "https://api.steampowered.com"
     STORE = "https://store.steampowered.com/api"
@@ -442,43 +437,10 @@ def split_text(text: str, limit: int = 3800):
 
 
 # ============================================================
-# КОМАНДЫ
+# ЛОГИКА /steam (вызывается и из команды, и из автообработки)
 # ============================================================
-@dp.message(CommandStart())
-async def cmd_start(message: Message):
-    await message.answer(
-        "🎮 <b>Steam Helper Bot</b>\n\n"
-        "💡 <b>Просто кидай ссылку на профиль или SteamID</b> — "
-        "я сразу покажу статистику.\n\n"
-        "<b>Команды:</b>\n"
-        "/steam &lt;SteamID&gt; — карточка профиля\n"
-        "/games &lt;SteamID&gt; — топ-10 игр + график\n"
-        "/report &lt;SteamID&gt; — полный отчёт (3–5 мин)\n"
-        "/friends &lt;SteamID&gt; — список друзей\n"
-        "/online &lt;SteamID&gt; — кто сейчас играет\n"
-        "/inventory &lt;SteamID&gt; — инвентарь CS2\n"
-        "/wrapped &lt;SteamID&gt; — PNG-карточка итогов\n"
-        "/compare &lt;ID1&gt; &lt;ID2&gt; — сравнить профили\n"
-        "/help — эта справка"
-    )
-
-
-@dp.message(Command("help"))
-async def cmd_help(message: Message):
-    await cmd_start(message)
-
-
-# --- /steam ---
-@dp.message(Command("steam"))
-async def cmd_steam(message: Message):
-    parts = message.text.split(maxsplit=1)
-    if len(parts) < 2:
-        await message.answer("❌ Пример: <code>/steam 76561198000000000</code>")
-        return
-
-    raw = parts[1].strip()
+async def handle_steam_lookup(message: Message, raw: str):
     status = await message.answer("⏳ Анализирую профиль...")
-
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
 
@@ -509,8 +471,7 @@ async def cmd_steam(message: Message):
             f"⏱️ Всего часов: <b>{total_hours}</b>\n"
             f"⏱️ За 2 недели: <b>{hours_2weeks} ч</b>\n"
             f"⚠️ VAC-бан: {vac}\n\n"
-            f"💡 Ещё попробуй:\n"
-            f"/report · /games · /inventory · /wrapped"
+            f"💡 Ещё: /report · /games · /inventory · /wrapped"
         )
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[
@@ -520,11 +481,50 @@ async def cmd_steam(message: Message):
         await status.edit_text(text, reply_markup=kb)
 
     except Exception as e:
-        log.exception("steam cmd error")
+        log.exception("steam lookup error")
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-# --- /games ---
+# ============================================================
+# КОМАНДЫ
+# ============================================================
+@dp.message(CommandStart())
+async def cmd_start(message: Message):
+    await message.answer(
+        "🎮 <b>Steam Helper Bot</b>\n\n"
+        "💡 <b>Просто кидай ссылку на профиль или SteamID</b> — "
+        "я сразу покажу статистику.\n\n"
+        "<b>Команды:</b>\n"
+        "/steam &lt;SteamID&gt; — карточка профиля\n"
+        "/games &lt;SteamID&gt; — топ-10 игр + график\n"
+        "/report &lt;SteamID&gt; — полный отчёт (3–5 мин)\n"
+        "/friends &lt;SteamID&gt; — список друзей\n"
+        "/online &lt;SteamID&gt; — кто сейчас играет\n"
+        "/inventory &lt;SteamID&gt; — инвентарь CS2\n"
+        "/wrapped &lt;SteamID&gt; — PNG-карточка итогов\n"
+        "/compare &lt;ID1&gt; &lt;ID2&gt; — сравнить профили\n"
+        "/help — эта справка"
+    )
+
+
+@dp.message(Command("help"))
+async def cmd_help(message: Message):
+    await cmd_start(message)
+
+
+@dp.message(Command("steam"))
+async def cmd_steam(message: Message):
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer(
+            "💡 Просто кидай ссылку на профиль или SteamID — "
+            "я сам покажу статистику.\n\n"
+            "Или: <code>/steam 76561198000000000</code>"
+        )
+        return
+    await handle_steam_lookup(message, parts[1].strip())
+
+
 @dp.message(Command("games"))
 async def cmd_games(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -559,7 +559,6 @@ async def cmd_games(message: Message):
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-# --- /friends ---
 @dp.message(Command("friends"))
 async def cmd_friends(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -638,7 +637,6 @@ async def cmd_friends(message: Message):
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-# --- /online ---
 @dp.message(Command("online"))
 async def cmd_online(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -708,7 +706,6 @@ async def cmd_online(message: Message):
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-# --- /inventory ---
 @dp.message(Command("inventory"))
 async def cmd_inventory(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -844,7 +841,6 @@ async def cmd_inventory(message: Message):
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-# --- /wrapped ---
 @dp.message(Command("wrapped"))
 async def cmd_wrapped(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -853,9 +849,7 @@ async def cmd_wrapped(message: Message):
         return
 
     raw = parts[1].strip()
-    status = await message.answer(
-        "⏳ Собираю данные для карточки...\n\n2–4 минуты."
-    )
+    status = await message.answer("⏳ Собираю данные для карточки...\n\n2–4 минуты.")
 
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
@@ -959,7 +953,6 @@ async def cmd_wrapped(message: Message):
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-# --- /report ---
 @dp.message(Command("report"))
 async def cmd_report(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -1174,7 +1167,6 @@ async def cmd_report(message: Message):
             pass
 
 
-# --- /compare ---
 @dp.message(Command("compare"))
 async def cmd_compare(message: Message):
     parts = message.text.split(maxsplit=2)
@@ -1230,20 +1222,16 @@ async def cmd_compare(message: Message):
 # ============================================================
 # АВТООБРАБОТКА: ссылка или SteamID без команды
 # ============================================================
-@dp.message(F.text.regexp(r"^(https?://)?steamcommunity\.com/(id|profiles)/\S+$"))
+@dp.message(F.text.regexp(r"^(https?://)?(www\.)?steamcommunity\.com/(id|profiles)/\S+"))
 async def auto_steam_link(message: Message):
-    """Если пользователь кинул ссылку на профиль — отвечаем как /steam."""
-    text = message.text.strip()
-    message.text = f"/steam {text}"
-    await cmd_steam(message)
+    """Если кинули ссылку на профиль — отвечаем как /steam."""
+    await handle_steam_lookup(message, message.text.strip())
 
 
 @dp.message(F.text.regexp(r"^\d{17}$"))
 async def auto_steam_id(message: Message):
-    """Если пользователь кинул SteamID (17 цифр) — отвечаем как /steam."""
-    text = message.text.strip()
-    message.text = f"/steam {text}"
-    await cmd_steam(message)
+    """Если кинули SteamID (17 цифр) — отвечаем как /steam."""
+    await handle_steam_lookup(message, message.text.strip())
 
 
 # ============================================================
