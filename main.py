@@ -1,7 +1,8 @@
 """
 Steam Helper Bot — Telegram-бот для статистики Steam-профилей.
-Команды: /start, /steam, /games, /report, /friends, /online,
-         /inventory, /wrapped, /compare
+Просто кидай ссылку на профиль или SteamID — бот сам ответит.
+Команды: /steam, /games, /report, /friends, /online, /inventory,
+         /wrapped, /compare, /help
 """
 
 import asyncio
@@ -14,7 +15,7 @@ from datetime import datetime
 
 import requests
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.client.default import DefaultBotProperties
@@ -167,11 +168,9 @@ class SteamAPI:
     def get_app_details_full(self, appid, cc="kz"):
         url = f"{self.STORE}/appdetails"
         try:
-            r = requests.get(
-                url,
+            r = requests.get(url,
                 params={"appids": appid, "cc": cc},
-                headers=self.HEADERS, timeout=15,
-            )
+                headers=self.HEADERS, timeout=15)
             if r.status_code != 200:
                 return 0.0, False, False
             app_data = r.json().get(str(appid), {})
@@ -187,7 +186,6 @@ class SteamAPI:
         except Exception:
             return 0.0, False, False
 
-    # --- Инвентарь CS2 ---
     def get_cs2_inventory(self, steamid, appid=730, contextid=2):
         url = f"{self.COMMUNITY}/inventory/{steamid}/{appid}/{contextid}"
         try:
@@ -205,7 +203,6 @@ class SteamAPI:
                 key = f"{d.get('classid')}_{d.get('instanceid')}"
                 desc_map[key] = {
                     "name": d.get("market_hash_name") or d.get("name", "Unknown"),
-                    "icon": d.get("icon_url", ""),
                     "type": d.get("type", ""),
                 }
             items = []
@@ -214,7 +211,6 @@ class SteamAPI:
                 info = desc_map.get(key, {})
                 items.append({
                     "name": info.get("name", "Unknown"),
-                    "icon": info.get("icon", ""),
                     "type": info.get("type", ""),
                     "amount": int(a.get("amount", 1)),
                 })
@@ -222,14 +218,11 @@ class SteamAPI:
         except Exception:
             return []
 
-    # --- Цена предмета на маркете ---
     def get_market_price(self, market_hash_name, appid=730, currency=5):
-        """currency: 5 = RUB. Возвращает (цена, валюта) или (0, None)."""
         url = f"{self.COMMUNITY}/market/priceoverview/"
         try:
             r = requests.get(url, params={
-                "appid": appid,
-                "currency": currency,
+                "appid": appid, "currency": currency,
                 "market_hash_name": market_hash_name,
             }, timeout=15, headers=self.HEADERS)
             if r.status_code != 200:
@@ -240,7 +233,6 @@ class SteamAPI:
             price_str = data.get("lowest_price") or data.get("median_price")
             if not price_str:
                 return 0.0, None
-            # Парсим число
             clean = price_str.replace(" ", "").replace("₽", "").replace(",", ".")
             clean = clean.replace("p.", "").replace("руб.", "")
             try:
@@ -344,7 +336,6 @@ def make_rare_chart(rare_list: list) -> bytes:
 
 
 def _get_font(size, bold=False):
-    """Подбирает шрифт для картинок."""
     candidates = [
         "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
         "arialbd.ttf" if bold else "arial.ttf",
@@ -358,14 +349,11 @@ def _get_font(size, bold=False):
     return ImageFont.load_default()
 
 
-def make_wrapped_card(profile: dict, games: list, stats: dict,
-                       kzt_to_rub: float) -> bytes:
-    """Генерирует красивую PNG-карточку Steam Wrapped."""
+def make_wrapped_card(profile: dict, games: list, stats: dict) -> bytes:
     W, H = 900, 1200
     img = Image.new("RGB", (W, H), "#0f0f1e")
     draw = ImageDraw.Draw(img)
 
-    # Градиентный фон
     for y in range(H):
         t = y / H
         r = int(15 + 20 * t)
@@ -379,17 +367,14 @@ def make_wrapped_card(profile: dict, games: list, stats: dict,
     font_body = _get_font(26)
     font_small = _get_font(22)
 
-    # Заголовок
     draw.text((50, 50), "STEAM", fill="#e94560", font=font_title)
     draw.text((50, 130), "WRAPPED", fill="#ffffff", font=font_title)
 
-    # Ник и профиль
     draw.text((50, 240), profile.get("personaname", "—")[:30],
               fill="#ffffff", font=font_h1)
     draw.text((50, 300), f"SteamID: {profile.get('steamid', '—')}",
               fill="#a0a0b0", font=font_small)
 
-    # VAC статус
     if stats.get("vac_banned"):
         vac_text = "⚠️ VAC-БАН: ЕСТЬ"
         vac_color = "#e74c3c"
@@ -398,10 +383,8 @@ def make_wrapped_card(profile: dict, games: list, stats: dict,
         vac_color = "#2ecc71"
     draw.text((50, 340), vac_text, fill=vac_color, font=font_small)
 
-    # Разделитель
     draw.line([(50, 400), (W - 50, 400)], fill="#2a2a4a", width=2)
 
-    # Блок статистики
     y = 430
     stats_items = [
         ("🎮 Игр в библиотеке", f"{stats.get('game_count', 0)}"),
@@ -414,16 +397,13 @@ def make_wrapped_card(profile: dict, games: list, stats: dict,
     ]
     for label, value in stats_items:
         draw.text((50, y), label, fill="#a0a0b0", font=font_body)
-        draw.text((W - 60 - len(value) * 16, y), value,
-                  fill="#e94560", font=font_h2)
+        draw.text((W - 60 - len(value) * 16, y), value, fill="#e94560", font=font_h2)
         y += 55
 
-    # Разделитель
     y += 20
     draw.line([(50, y), (W - 50, y)], fill="#2a2a4a", width=2)
     y += 30
 
-    # Топ-5 игр
     draw.text((50, y), "🎯 ТОП-5 ИГР", fill="#f39c12", font=font_h2)
     y += 55
 
@@ -435,11 +415,8 @@ def make_wrapped_card(profile: dict, games: list, stats: dict,
         draw.text((W - 160, y), f"{hours} ч", fill="#2ecc71", font=font_body)
         y += 42
 
-    # Подвал
-    y = H - 70
-    draw.text((50, y), "🎮 Steam Helper Bot",
-              fill="#e94560", font=font_small)
-    draw.text((W - 320, y), datetime.now().strftime("%d.%m.%Y"),
+    draw.text((50, H - 70), "🎮 Steam Helper Bot", fill="#e94560", font=font_small)
+    draw.text((W - 320, H - 70), datetime.now().strftime("%d.%m.%Y"),
               fill="#a0a0b0", font=font_small)
 
     buf = io.BytesIO()
@@ -471,7 +448,8 @@ def split_text(text: str, limit: int = 3800):
 async def cmd_start(message: Message):
     await message.answer(
         "🎮 <b>Steam Helper Bot</b>\n\n"
-        "Показываю статистику Steam-профилей.\n\n"
+        "💡 <b>Просто кидай ссылку на профиль или SteamID</b> — "
+        "я сразу покажу статистику.\n\n"
         "<b>Команды:</b>\n"
         "/steam &lt;SteamID&gt; — карточка профиля\n"
         "/games &lt;SteamID&gt; — топ-10 игр + график\n"
@@ -530,7 +508,9 @@ async def cmd_steam(message: Message):
             f"👥 Друзей: <b>{len(friends)}</b>\n"
             f"⏱️ Всего часов: <b>{total_hours}</b>\n"
             f"⏱️ За 2 недели: <b>{hours_2weeks} ч</b>\n"
-            f"⚠️ VAC-бан: {vac}"
+            f"⚠️ VAC-бан: {vac}\n\n"
+            f"💡 Ещё попробуй:\n"
+            f"/report · /games · /inventory · /wrapped"
         )
 
         kb = InlineKeyboardMarkup(inline_keyboard=[[
@@ -688,18 +668,12 @@ async def cmd_online(message: Message):
             game = p.get("gameextrainfo", "")
             state = p.get("personastate", 0)
             if game:
-                playing.append({
-                    "name": name,
-                    "game": game,
-                    "steam_id": p.get("steamid"),
-                })
+                playing.append({"name": name, "game": game})
             elif state == 1:
-                online_idle.append({"name": name, "steam_id": p.get("steamid")})
+                online_idle.append({"name": name})
 
         if not playing and not online_idle:
-            await status.edit_text(
-                "😴 <b>Никто из друзей сейчас не в сети.</b>"
-            )
+            await status.edit_text("😴 <b>Никто из друзей сейчас не в сети.</b>")
             return
 
         text = "🟢 <b>СЕЙЧАС ОНЛАЙН</b>\n"
@@ -744,41 +718,37 @@ async def cmd_inventory(message: Message):
 
     raw = parts[1].strip()
     status = await message.answer(
-        "⏳ Загружаю инвентарь CS2...\n\n"
-        f"Проверю цены топ-{MAX_INVENTORY_TO_PRICE} предметов — займёт 1–2 минуты."
+        f"⏳ Загружаю инвентарь CS2...\n\n"
+        f"Проверю цены топ-{MAX_INVENTORY_TO_PRICE} предметов — 1–2 мин."
     )
 
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
-
         items = await asyncio.to_thread(api.get_cs2_inventory, steam_id, 730, 2)
 
         if not items:
             await status.edit_text(
                 "❌ Инвентарь CS2 пуст или скрыт.\n\n"
-                "Проверь настройки приватности Steam:\n"
-                "Профиль → Приватность → Инвентарь = Открыто"
+                "Проверь: Профиль → Приватность → Инвентарь = Открыто"
             )
             return
 
         total_count = sum(i["amount"] for i in items)
 
-        # Сортируем и берём топ-25 самых ценных по названию (сначала те, где "★" или "StatTrak")
         def importance(item):
             name = item["name"].lower()
             score = 0
-            if "★" in item["name"] or "knife" in name or "bayonet" in name:
+            if "★" in item["name"] or "knife" in name:
                 score += 100
-            if "stattrak" in name or "stat_trak" in name:
+            if "stattrak" in name:
                 score += 50
-            if "gloves" in name or "перчатки" in name:
+            if "gloves" in name:
                 score += 80
             if "awp" in name or "ak-47" in name or "m4a" in name:
                 score += 20
             return -score
 
         items_sorted = sorted(items, key=importance)
-        # Уникальные названия для проверки цен
         unique_names = []
         seen = set()
         for it in items_sorted:
@@ -793,8 +763,7 @@ async def cmd_inventory(message: Message):
             f"Проверяю цены {len(unique_names)} уникальных..."
         )
 
-        # Считаем цены
-        prices = {}  # name -> (цена_rub, amount)
+        prices = {}
 
         def fetch_price(it):
             price_rub, currency = api.get_market_price(it["name"], appid=730, currency=5)
@@ -819,7 +788,7 @@ async def cmd_inventory(message: Message):
                     except Exception:
                         pass
 
-        kzt_rate = await asyncio.to_thread(get_rub_to_kzt)  # RUB -> KZT
+        kzt_rate = await asyncio.to_thread(get_rub_to_kzt)
 
         total_rub = 0.0
         priced_items = []
@@ -827,29 +796,27 @@ async def cmd_inventory(message: Message):
             if price > 0:
                 total_rub += price * amount
                 priced_items.append({
-                    "name": name,
-                    "price_rub": price,
-                    "amount": amount,
+                    "name": name, "price_rub": price, "amount": amount,
                 })
 
         priced_items.sort(key=lambda x: x["price_rub"] * x["amount"], reverse=True)
         total_kzt = total_rub * kzt_rate
 
-        # Формируем ответ
-        lines = []
-        lines.append("🎒 <b>ИНВЕНТАРЬ CS2</b>")
-        lines.append(divider())
-        lines.append(f"📦 Всего предметов: <b>{total_count}</b>")
-        lines.append(f"💎 Уникальных: <b>{len(items)}</b>")
-        lines.append(f"💰 Проверено на цену: <b>{len(prices)}</b>")
-        lines.append("")
-        lines.append(f"💵 Стоимость: <b>{total_kzt:,.0f} ₸</b>")
-        lines.append(f"💳 В рублях: <b>{total_rub:,.0f} ₽</b>")
-        lines.append(f"💱 Курс: 1 ₽ = {kzt_rate:.2f} ₸")
-        lines.append("")
-        lines.append(divider())
-        lines.append("🔥 <b>ТОП-15 САМЫХ ДОРОГИХ:</b>")
-        lines.append(divider())
+        lines = [
+            "🎒 <b>ИНВЕНТАРЬ CS2</b>",
+            divider(),
+            f"📦 Всего предметов: <b>{total_count}</b>",
+            f"💎 Уникальных: <b>{len(items)}</b>",
+            f"💰 Проверено на цену: <b>{len(prices)}</b>",
+            "",
+            f"💵 Стоимость: <b>{total_kzt:,.0f} ₸</b>",
+            f"💳 В рублях: <b>{total_rub:,.0f} ₽</b>",
+            f"💱 Курс: 1 ₽ = {kzt_rate:.2f} ₸",
+            "",
+            divider(),
+            "🔥 <b>ТОП-15 САМЫХ ДОРОГИХ:</b>",
+            divider(),
+        ]
 
         for i, it in enumerate(priced_items[:15], 1):
             price_total = it["price_rub"] * it["amount"]
@@ -861,10 +828,9 @@ async def cmd_inventory(message: Message):
             lines.append("")
 
         if not priced_items:
-            lines.append("Цены получить не удалось (Steam Market временно недоступен)")
+            lines.append("Цены получить не удалось (Steam Market недоступен)")
 
-        full_text = "\n".join(lines)
-        chunks = split_text(full_text, limit=3800)
+        chunks = split_text("\n".join(lines), limit=3800)
         try:
             await status.delete()
         except Exception:
@@ -888,8 +854,7 @@ async def cmd_wrapped(message: Message):
 
     raw = parts[1].strip()
     status = await message.answer(
-        "⏳ Собираю данные для карточки...\n\n"
-        "Это займёт 2–4 минуты (достижения + цены)."
+        "⏳ Собираю данные для карточки...\n\n2–4 минуты."
     )
 
     try:
@@ -906,11 +871,9 @@ async def cmd_wrapped(message: Message):
         games_with_appid = [g for g in games if g.get("appid")]
         kzt_to_rub = await asyncio.to_thread(get_kzt_to_rub)
 
-        # Часы
         total_hours = sum(g.get("playtime_forever", 0) for g in games) / 60
         hours_2weeks = sum(g.get("playtime_2weeks", 0) for g in games) / 60
 
-        # Платины (топ-50 по времени)
         await status.edit_text("🎯 Считаю достижения и платины...")
         top_games = sorted(games_with_appid,
                             key=lambda g: g.get("playtime_forever", 0),
@@ -938,7 +901,6 @@ async def cmd_wrapped(message: Message):
                 if is_plat:
                     platinums += 1
 
-        # Цены (топ-50 по времени)
         await status.edit_text("💰 Считаю стоимость топ-50 игр...")
         top_for_prices = top_games[:50]
 
@@ -970,11 +932,8 @@ async def cmd_wrapped(message: Message):
 
         profile["steamid"] = steam_id
 
-        # Генерируем картинку
         await status.edit_text("🎨 Рисую карточку...")
-        png = await asyncio.to_thread(
-            make_wrapped_card, profile, games, stats, kzt_to_rub
-        )
+        png = await asyncio.to_thread(make_wrapped_card, profile, games, stats)
 
         photo = BufferedInputFile(png, filename="wrapped.png")
 
@@ -1000,7 +959,7 @@ async def cmd_wrapped(message: Message):
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-# --- /report (без изменений) ---
+# --- /report ---
 @dp.message(Command("report"))
 async def cmd_report(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -1009,10 +968,7 @@ async def cmd_report(message: Message):
         return
 
     raw = parts[1].strip()
-    status = await message.answer(
-        "⏳ <b>Запускаю полный отчёт...</b>\n\n"
-        "3–5 минут."
-    )
+    status = await message.answer("⏳ <b>Запускаю полный отчёт...</b>\n\n3–5 минут.")
 
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
@@ -1269,6 +1225,25 @@ async def cmd_compare(message: Message):
     except Exception as e:
         log.exception("compare cmd error")
         await status.edit_text(f"❌ Ошибка: {e}")
+
+
+# ============================================================
+# АВТООБРАБОТКА: ссылка или SteamID без команды
+# ============================================================
+@dp.message(F.text.regexp(r"^(https?://)?steamcommunity\.com/(id|profiles)/\S+$"))
+async def auto_steam_link(message: Message):
+    """Если пользователь кинул ссылку на профиль — отвечаем как /steam."""
+    text = message.text.strip()
+    message.text = f"/steam {text}"
+    await cmd_steam(message)
+
+
+@dp.message(F.text.regexp(r"^\d{17}$"))
+async def auto_steam_id(message: Message):
+    """Если пользователь кинул SteamID (17 цифр) — отвечаем как /steam."""
+    text = message.text.strip()
+    message.text = f"/steam {text}"
+    await cmd_steam(message)
 
 
 # ============================================================
