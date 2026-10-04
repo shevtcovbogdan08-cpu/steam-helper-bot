@@ -1,7 +1,6 @@
 """
 Steam Helper Bot — Telegram-бот для статистики Steam-профилей.
 Команды: /start, /steam, /games, /report, /compare
-Работает на BotHost с переменными окружения BOT_TOKEN и STEAM_API_KEY.
 """
 
 import asyncio
@@ -35,10 +34,12 @@ if not BOT_TOKEN:
 if not STEAM_API_KEY:
     raise ValueError("Не задана переменная окружения STEAM_API_KEY")
 
-REGION = "kz"  # регион цен: kz / ru / us
-MAX_GAMES_TO_SCAN = 300  # сколько игр проверять на достижения
-ACH_WORKERS = 5          # параллельных потоков для достижений
-PRICE_WORKERS = 5        # параллельных потоков для цен
+REGION = "kz"
+MAX_GAMES_TO_SCAN = 300      # для достижений
+MAX_GAMES_FOR_PRICES = 100   # для цен (топ по времени — этого хватает)
+ACH_WORKERS = 5
+PRICE_WORKERS = 3
+PRICE_DELAY = 0.4
 
 
 # ============================================================
@@ -47,6 +48,11 @@ PRICE_WORKERS = 5        # параллельных потоков для цен
 class SteamAPI:
     BASE = "https://api.steampowered.com"
     STORE = "https://store.steampowered.com/api"
+    HEADERS = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                       "AppleWebKit/537.36 (KHTML, like Gecko) "
+                       "Chrome/120.0.0.0 Safari/537.36"
+    }
 
     def __init__(self, api_key):
         self.key = api_key
@@ -57,7 +63,8 @@ class SteamAPI:
         last = None
         for attempt in range(retries):
             try:
-                r = requests.get(url, params=params, timeout=timeout)
+                r = requests.get(url, params=params, timeout=timeout,
+                                  headers=self.HEADERS)
                 if r.status_code in (429, 503):
                     time.sleep(2 ** attempt)
                     continue
@@ -133,40 +140,37 @@ class SteamAPI:
     def get_global_achievement_percentages(self, appid):
         url = f"{self.BASE}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/"
         try:
-            r = requests.get(url, params={"gameid": appid}, timeout=15)
+            r = requests.get(url, params={"gameid": appid},
+                              timeout=15, headers=self.HEADERS)
             r.raise_for_status()
             return r.json().get("achievementpercentages", {}).get("achievements", [])
         except Exception:
             return []
 
-    def get_game_price(self, appid, cc="kz"):
+    def get_app_details_full(self, appid, cc="kz"):
+        """Один запрос — возвращает (price, is_free, has_data)."""
         url = f"{self.STORE}/appdetails"
         try:
-            r = requests.get(url, params={
-                "appids": appid, "cc": cc, "filters": "price_overview"
-            }, timeout=10)
+            r = requests.get(
+                url,
+                params={"appids": appid, "cc": cc},
+                headers=self.HEADERS,
+                timeout=15,
+            )
             if r.status_code != 200:
-                return 0.0
+                return 0.0, False, False
             app_data = r.json().get(str(appid), {})
             if not app_data.get("success"):
-                return 0.0
-            pi = app_data.get("data", {}).get("price_overview")
+                return 0.0, False, False
+            info = app_data.get("data", {})
+            if info.get("is_free"):
+                return 0.0, True, True
+            pi = info.get("price_overview")
             if not pi:
-                return 0.0
-            return pi.get("initial", 0) / 100.0
+                return 0.0, False, True
+            return pi.get("initial", 0) / 100.0, False, True
         except Exception:
-            return 0.0
-
-    def is_free_game(self, appid, cc="kz"):
-        url = f"{self.STORE}/appdetails"
-        try:
-            r = requests.get(url, params={
-                "appids": appid, "cc": cc, "filters": "basic"
-            }, timeout=8)
-            data = r.json().get(str(appid), {})
-            return bool(data.get("success") and data.get("data", {}).get("is_free"))
-        except Exception:
-            return False
+            return 0.0, False, False
 
 
 bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
@@ -200,7 +204,6 @@ def get_kzt_to_rub() -> float:
 
 
 def divider() -> str:
-    """Разделитель для Telegram — обычные символы, не рендерятся плохо."""
     return "▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬"
 
 
@@ -258,7 +261,6 @@ def make_rare_chart(rare_list: list) -> bytes:
 
 
 def split_text(text: str, limit: int = 3800):
-    """Разбивает длинный текст на куски по строкам."""
     if len(text) <= limit:
         return [text]
     chunks = []
@@ -290,7 +292,7 @@ async def cmd_start(message: Message):
         "/help — эта справка\n\n"
         "Пример:\n"
         "<code>/report 76561198000000000</code>\n\n"
-        "⚠️ Полный отчёт может занять 5–10 минут."
+        "⚠️ Полный отчёт может занять 3–5 минут."
     )
 
 
@@ -392,8 +394,8 @@ async def cmd_games(message: Message):
 
 
 # ------------------------------------------------------------
-# /report — ПОЛНЫЙ ОТЧЁТ (до 300 игр, 5 потоков)
-# ------------------------------------------------------------
+# /report — ПОЛНЫЙ ОТЧЁТ
+# ============================================================
 @dp.message(Command("report"))
 async def cmd_report(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -401,36 +403,30 @@ async def cmd_report(message: Message):
         await message.answer(
             "❌ Укажи SteamID.\n"
             "Пример: <code>/report 76561198000000000</code>\n\n"
-            "⚠️ Отчёт может занять 5–10 минут — бот проверит до 300 игр."
+            "⚠️ Отчёт может занять 3–5 минут."
         )
         return
 
     raw = parts[1].strip()
     status = await message.answer(
         "⏳ <b>Запускаю полный отчёт...</b>\n\n"
-        f"Проверю до <b>{MAX_GAMES_TO_SCAN}</b> игр.\n"
-        "Это займёт 5–10 минут.\n\n"
-        "Я сообщу, когда будет готово."
+        f"• Цены: топ-{MAX_GAMES_FOR_PRICES} игр\n"
+        f"• Достижения: до {MAX_GAMES_TO_SCAN} игр\n\n"
+        "Это займёт 3–5 минут."
     )
 
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
 
-        # 1. Профиль
         profile = await asyncio.to_thread(api.get_player_summary, steam_id)
-
-        # 2. Библиотека
         games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
         if not games:
             await status.edit_text("❌ Библиотека пуста или скрыта.")
             return
 
         games_with_appid = [g for g in games if g.get("appid")]
-
-        # 3. Курс валют
         kzt_to_rub = await asyncio.to_thread(get_kzt_to_rub)
 
-        # --- Контейнеры для результатов ---
         stats = {
             "total_kzt": 0.0,
             "priced_count": 0,
@@ -441,21 +437,35 @@ async def cmd_report(message: Message):
             "platinum_games": [],
             "rare_achievements": [],
             "done_achievements": 0,
+            "prices_checked_for": 0,
         }
 
-        # --- Функция: цены ---
-        def fetch_price(g):
-            appid = g["appid"]
-            pk = api.get_game_price(appid, cc=REGION)
-            if pk > 0:
-                return "paid", pk
-            if api.is_free_game(appid, cc=REGION):
-                return "free", 0
-            return "unavailable", 0
+        # ============================================================
+        # ЭТАП 1: ЦЕНЫ — только топ-100 по времени
+        # ============================================================
+        top_by_time = sorted(games_with_appid,
+                              key=lambda g: g.get("playtime_forever", 0),
+                              reverse=True)
+        games_for_prices = top_by_time[:MAX_GAMES_FOR_PRICES]
+        stats["prices_checked_for"] = len(games_for_prices)
+
+        def price_worker(g):
+            try:
+                price, is_free, has_data = api.get_app_details_full(g["appid"], REGION)
+                time.sleep(PRICE_DELAY)
+                if is_free:
+                    return "free", 0
+                if price > 0:
+                    return "paid", price
+                if has_data:
+                    return "unavailable", 0
+                return "error", 0
+            except Exception:
+                return "error", 0
 
         def load_prices():
             with ThreadPoolExecutor(max_workers=PRICE_WORKERS) as ex:
-                futures = [ex.submit(fetch_price, g) for g in games_with_appid]
+                futures = [ex.submit(price_worker, g) for g in games_for_prices]
                 for fut in as_completed(futures):
                     try:
                         kind, pk = fut.result()
@@ -467,10 +477,12 @@ async def cmd_report(message: Message):
                         stats["priced_count"] += 1
                     elif kind == "free":
                         stats["free_count"] += 1
-                    else:
+                    elif kind == "unavailable":
                         stats["unavailable_count"] += 1
 
-        # --- Функция: достижения ---
+        # ============================================================
+        # ЭТАП 2: ДОСТИЖЕНИЯ
+        # ============================================================
         def process_achievements(g):
             appid = g["appid"]
             try:
@@ -482,7 +494,6 @@ async def cmd_report(message: Message):
                 achieved_list = [a for a in achs if a.get("achieved") in (1, True, "1")]
                 achieved = len(achieved_list)
 
-                # Глобальные проценты
                 global_percents = {}
                 try:
                     perc_list = api.get_global_achievement_percentages(appid)
@@ -516,7 +527,6 @@ async def cmd_report(message: Message):
                 return None
 
         def load_achievements():
-            # Игры, где играли хотя бы 1 минуту, топ по времени, лимит MAX_GAMES_TO_SCAN
             played = [g for g in games_with_appid if g.get("playtime_forever", 0) >= 1]
             played = sorted(played, key=lambda g: g.get("playtime_forever", 0), reverse=True)
             played = played[:MAX_GAMES_TO_SCAN]
@@ -540,30 +550,44 @@ async def cmd_report(message: Message):
                             })
                         stats["rare_achievements"].extend(result["rare"])
 
-        # --- Запускаем обе задачи параллельно в фоновых потоках ---
+        # ============================================================
+        # ЗАПУСК
+        # ============================================================
         loop = asyncio.get_event_loop()
-        prices_task = loop.run_in_executor(None, load_prices)
-        achs_task = loop.run_in_executor(None, load_achievements)
-
-        # --- Обновляем прогресс раз в 15 секунд ---
         start_time = time.time()
-        while not (prices_task.done() and achs_task.done()):
+
+        # Этап 1: цены
+        prices_task = loop.run_in_executor(None, load_prices)
+        while not prices_task.done():
             elapsed = int(time.time() - start_time)
             try:
                 await status.edit_text(
-                    f"⏳ <b>Собираю данные...</b>\n\n"
-                    f"💰 Цены: {stats['checked_prices']}/{len(games_with_appid)}\n"
-                    f"🏆 Достижения: {stats['done_achievements']}/{MAX_GAMES_TO_SCAN}\n"
+                    f"⏳ <b>Этап 1/2: цены</b>\n\n"
+                    f"💰 Проверено: {stats['checked_prices']}/{stats['prices_checked_for']}\n"
                     f"⏱️ Прошло: {elapsed} сек."
                 )
             except Exception:
                 pass
-            await asyncio.sleep(15)
-
+            await asyncio.sleep(10)
         await prices_task
+
+        # Этап 2: достижения
+        achs_start = time.time()
+        achs_task = loop.run_in_executor(None, load_achievements)
+        while not achs_task.done():
+            elapsed = int(time.time() - achs_start)
+            try:
+                await status.edit_text(
+                    f"⏳ <b>Этап 2/2: достижения</b>\n\n"
+                    f"🏆 Проверено: {stats['done_achievements']}/{MAX_GAMES_TO_SCAN}\n"
+                    f"💎 Платин найдено: {len(stats['platinum_games'])}\n"
+                    f"⏱️ Прошло: {elapsed} сек."
+                )
+            except Exception:
+                pass
+            await asyncio.sleep(10)
         await achs_task
 
-        # --- Сортировка ---
         stats["rare_achievements"].sort(key=lambda x: x["percent"])
         top_rare = stats["rare_achievements"][:5]
         stats["platinum_games"].sort(key=lambda x: x["hours"], reverse=True)
@@ -571,7 +595,7 @@ async def cmd_report(message: Message):
         total_rub = stats["total_kzt"] * kzt_to_rub
 
         # ============================================================
-        # СБОРКА ОТЧЁТА
+        # ОТЧЁТ
         # ============================================================
         lines = []
         lines.append("📊 <b>ПОЛНЫЙ ОТЧЁТ STEAM</b>")
@@ -581,16 +605,16 @@ async def cmd_report(message: Message):
         lines.append("")
 
         lines.append(f"🏆 Всего достижений: <b>{stats['total_achievements']}</b>")
-        lines.append(f"💰 Найдено цен: <b>{stats['priced_count']}</b> из {len(games_with_appid)}")
+        lines.append(f"💰 Цены проверены: <b>{stats['priced_count']}</b> из {stats['prices_checked_for']}")
         lines.append(f"🆓 Бесплатных: {stats['free_count']}")
-        lines.append(f"❓ Недоступно: {stats['unavailable_count']}")
+        lines.append(f"❓ Без цены (DLC, софт): {stats['unavailable_count']}")
         lines.append("")
 
-        lines.append(f"💵 Стоимость: <b>{stats['total_kzt']:,.0f} ₸</b>")
+        lines.append(f"💵 Стоимость топ-{MAX_GAMES_FOR_PRICES}: <b>{stats['total_kzt']:,.0f} ₸</b>")
         lines.append(f"💳 В рублях: <b>{total_rub:,.0f} ₽</b>")
         lines.append(f"💱 Курс: 1 ₸ = {kzt_to_rub:.4f} ₽")
+        lines.append(f"<i>Учтены топ-{MAX_GAMES_FOR_PRICES} игр по времени (~90% стоимости)</i>")
 
-        # --- Платины ---
         lines.append("")
         lines.append(divider())
         lines.append(f"🌟 <b>ИДЕАЛЬНЫЕ ИГРЫ (100%): {len(stats['platinum_games'])}</b>")
@@ -604,7 +628,6 @@ async def cmd_report(message: Message):
         else:
             lines.append("Пока нет ни одной платины 🤷")
 
-        # --- Редкие ачивки ---
         lines.append("")
         lines.append(divider())
         lines.append("🔥 <b>ТОП-5 САМЫХ РЕДКИХ АЧИВОК</b>")
@@ -619,8 +642,6 @@ async def cmd_report(message: Message):
             lines.append("Редких ачивок не найдено.")
 
         full_text = "\n".join(lines)
-
-        # Разбиваем на части и отправляем
         chunks = split_text(full_text, limit=3800)
         try:
             await status.delete()
@@ -631,15 +652,11 @@ async def cmd_report(message: Message):
             await message.answer(chunk)
             await asyncio.sleep(0.5)
 
-        # --- График редких ачивок ---
         if top_rare and len(top_rare) >= 3:
             try:
                 png = await asyncio.to_thread(make_rare_chart, stats["rare_achievements"][:10])
                 photo = BufferedInputFile(png, filename="rare.png")
-                await message.answer_photo(
-                    photo,
-                    caption="📈 Топ редких достижений"
-                )
+                await message.answer_photo(photo, caption="📈 Топ редких достижений")
             except Exception as e:
                 log.error(f"Chart error: {e}")
 
