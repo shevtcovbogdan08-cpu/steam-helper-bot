@@ -1,6 +1,6 @@
 """
 Steam Helper Bot — Telegram-бот для статистики Steam-профилей.
-Команды: /start, /steam, /games, /report, /compare
+Команды: /start, /steam, /games, /report, /friends, /compare
 """
 
 import asyncio
@@ -35,8 +35,8 @@ if not STEAM_API_KEY:
     raise ValueError("Не задана переменная окружения STEAM_API_KEY")
 
 REGION = "kz"
-MAX_GAMES_TO_SCAN = 300      # для достижений
-MAX_GAMES_FOR_PRICES = 100   # для цен (топ по времени — этого хватает)
+MAX_GAMES_TO_SCAN = 300
+MAX_GAMES_FOR_PRICES = 100
 ACH_WORKERS = 5
 PRICE_WORKERS = 3
 PRICE_DELAY = 0.4
@@ -129,6 +129,16 @@ class SteamAPI:
         except Exception:
             return []
 
+    def get_friend_summaries(self, steamids):
+        if not steamids:
+            return []
+        url = f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/"
+        try:
+            data = self._get(url, {"steamids": ",".join(steamids[:100])})
+            return data.get("response", {}).get("players", [])
+        except Exception:
+            return []
+
     def get_player_achievements(self, steamid, appid):
         url = f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/"
         try:
@@ -148,7 +158,6 @@ class SteamAPI:
             return []
 
     def get_app_details_full(self, appid, cc="kz"):
-        """Один запрос — возвращает (price, is_free, has_data)."""
         url = f"{self.STORE}/appdetails"
         try:
             r = requests.get(
@@ -288,6 +297,7 @@ async def cmd_start(message: Message):
         "/steam &lt;SteamID или ссылка&gt; — карточка профиля\n"
         "/games &lt;SteamID&gt; — топ-10 игр + график\n"
         "/report &lt;SteamID&gt; — полный отчёт (стоимость, платины, редкие)\n"
+        "/friends &lt;SteamID&gt; — список друзей с онлайн-статусом\n"
         "/compare &lt;ID1&gt; &lt;ID2&gt; — сравнить два профиля\n"
         "/help — эта справка\n\n"
         "Пример:\n"
@@ -394,8 +404,94 @@ async def cmd_games(message: Message):
 
 
 # ------------------------------------------------------------
-# /report — ПОЛНЫЙ ОТЧЁТ
-# ============================================================
+# /friends — список друзей с онлайн-статусом
+# ------------------------------------------------------------
+@dp.message(Command("friends"))
+async def cmd_friends(message: Message):
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("❌ Пример: <code>/friends 76561198000000000</code>")
+        return
+
+    raw = parts[1].strip()
+    status = await message.answer("⏳ Загружаю друзей...")
+
+    try:
+        steam_id = await asyncio.to_thread(resolve_id, raw)
+
+        friends = await asyncio.to_thread(api.get_friend_list, steam_id)
+
+        if not friends:
+            await status.edit_text(
+                "❌ Список друзей пуст или скрыт в настройках приватности Steam."
+            )
+            return
+
+        total = len(friends)
+        ids = [f["steamid"] for f in friends[:100]]
+        profiles = await asyncio.to_thread(api.get_friend_summaries, ids)
+
+        state_map = {
+            0: "Не в сети", 1: "В сети", 2: "Занят", 3: "Отошёл",
+            4: "Спит", 5: "Хочет обменяться", 6: "Хочет играть"
+        }
+
+        online = []
+        offline = []
+        for p in profiles:
+            name = p.get("personaname", "—")
+            state = state_map.get(p.get("personastate", 0), "—")
+            game = p.get("gameextrainfo", "")
+            entry = {"name": name, "state": state, "game": game}
+            if state == "В сети" or game:
+                online.append(entry)
+            else:
+                offline.append(entry)
+
+        text = "👥 <b>Друзья</b>\n"
+        text += f"Всего: <b>{total}</b>"
+        if total > 100:
+            text += f" (загружено {len(profiles)})"
+        text += f"\n🟢 В сети: <b>{len(online)}</b>"
+        text += f"\n⚫ Не в сети: <b>{len(offline)}</b>\n"
+        text += divider() + "\n\n"
+
+        if online:
+            text += "🟢 <b>Сейчас онлайн:</b>\n"
+            for f in online[:30]:
+                line = f"• {f['name']}"
+                if f['game']:
+                    line += f" — 🎮 {f['game']}"
+                text += line + "\n"
+            if len(online) > 30:
+                text += f"...и ещё {len(online) - 30}\n"
+            text += "\n"
+
+        if offline:
+            text += "⚫ <b>Не в сети:</b>\n"
+            for f in offline[:30]:
+                text += f"• {f['name']}\n"
+            if len(offline) > 30:
+                text += f"...и ещё {len(offline) - 30}\n"
+
+        chunks = split_text(text, limit=3800)
+        try:
+            await status.delete()
+        except Exception:
+            pass
+
+        for chunk in chunks:
+            await message.answer(chunk)
+            await asyncio.sleep(0.5)
+
+    except Exception as e:
+        log.exception("friends cmd error")
+        await status.edit_text(f"❌ Ошибка: {e}")
+
+
+# ------------------------------------------------------------
+# /report
+# ------------------------------------------------------------
 @dp.message(Command("report"))
 async def cmd_report(message: Message):
     parts = message.text.split(maxsplit=1)
@@ -440,9 +536,7 @@ async def cmd_report(message: Message):
             "prices_checked_for": 0,
         }
 
-        # ============================================================
-        # ЭТАП 1: ЦЕНЫ — только топ-100 по времени
-        # ============================================================
+        # ЭТАП 1: ЦЕНЫ — топ-100
         top_by_time = sorted(games_with_appid,
                               key=lambda g: g.get("playtime_forever", 0),
                               reverse=True)
@@ -480,9 +574,7 @@ async def cmd_report(message: Message):
                     elif kind == "unavailable":
                         stats["unavailable_count"] += 1
 
-        # ============================================================
         # ЭТАП 2: ДОСТИЖЕНИЯ
-        # ============================================================
         def process_achievements(g):
             appid = g["appid"]
             try:
@@ -550,13 +642,9 @@ async def cmd_report(message: Message):
                             })
                         stats["rare_achievements"].extend(result["rare"])
 
-        # ============================================================
-        # ЗАПУСК
-        # ============================================================
         loop = asyncio.get_event_loop()
         start_time = time.time()
 
-        # Этап 1: цены
         prices_task = loop.run_in_executor(None, load_prices)
         while not prices_task.done():
             elapsed = int(time.time() - start_time)
@@ -571,7 +659,6 @@ async def cmd_report(message: Message):
             await asyncio.sleep(10)
         await prices_task
 
-        # Этап 2: достижения
         achs_start = time.time()
         achs_task = loop.run_in_executor(None, load_achievements)
         while not achs_task.done():
@@ -594,9 +681,6 @@ async def cmd_report(message: Message):
 
         total_rub = stats["total_kzt"] * kzt_to_rub
 
-        # ============================================================
-        # ОТЧЁТ
-        # ============================================================
         lines = []
         lines.append("📊 <b>ПОЛНЫЙ ОТЧЁТ STEAM</b>")
         lines.append(divider())
