@@ -1,7 +1,6 @@
 """
 Steam Helper Bot — Telegram-бот для статистики Steam-профилей.
 Просто кидай ссылку или SteamID — бот покажет меню действий.
-Помнит последние ID пользователя.
 """
 
 import asyncio
@@ -51,10 +50,8 @@ PRICE_DELAY = 0.4
 MARKET_DELAY = 1.5
 HISTORY_LIMIT = 10
 
-# История: user_id -> [(steam_id, name), ...]
-user_history = {}
-# Последний использованный ID: user_id -> steam_id
-last_ids = {}
+user_history = {}   # user_id -> [(steam_id, name), ...]
+last_ids = {}       # user_id -> steam_id
 
 
 # ============================================================
@@ -291,7 +288,6 @@ def divider() -> str:
 
 
 def add_to_history(user_id: int, steam_id: str, name: str):
-    """Добавляет ID в историю пользователя. Без дублей, до 10 записей."""
     hist = user_history.get(user_id, [])
     hist = [(sid, n) for (sid, n) in hist if sid != steam_id]
     hist.insert(0, (steam_id, name))
@@ -459,7 +455,6 @@ def split_text(text: str, limit: int = 3800):
 
 
 def action_keyboard(steam_id: str, has_history: bool = False) -> InlineKeyboardMarkup:
-    """Меню действий для профиля."""
     rows = [
         [
             InlineKeyboardButton(text="🎮 Игры", callback_data=f"games:{steam_id}"),
@@ -486,9 +481,9 @@ def action_keyboard(steam_id: str, has_history: bool = False) -> InlineKeyboardM
 
 
 # ============================================================
-# ЛОГИКА /steam
+# ОСНОВНЫЕ ФУНКЦИИ (вызываются из команд и callback)
 # ============================================================
-async def handle_steam_lookup(message: Message, raw: str):
+async def do_steam(message: Message, raw: str, user_id: int):
     status = await message.answer("⏳ Анализирую профиль...")
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
@@ -505,7 +500,7 @@ async def handle_steam_lookup(message: Message, raw: str):
             friends = f_friends.result()
 
         nickname = profile.get("personaname", "—")
-        add_to_history(message.from_user.id, steam_id, nickname)
+        add_to_history(user_id, steam_id, nickname)
 
         hours_2weeks = round(sum(g.get("playtime_2weeks", 0) for g in games) / 60, 1)
         total_hours = round(sum(g.get("playtime_forever", 0) for g in games) / 60, 1)
@@ -526,7 +521,7 @@ async def handle_steam_lookup(message: Message, raw: str):
             f"👇 <b>Выбери, что показать:</b>"
         )
 
-        has_hist = len(user_history.get(message.from_user.id, [])) > 1
+        has_hist = len(user_history.get(user_id, [])) > 1
         await status.edit_text(text,
             reply_markup=action_keyboard(steam_id, has_hist))
 
@@ -535,92 +530,8 @@ async def handle_steam_lookup(message: Message, raw: str):
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-# ============================================================
-# КОМАНДЫ
-# ============================================================
-@dp.message(CommandStart())
-async def cmd_start(message: Message):
-    await message.answer(
-        "👋 Привет! Я <b>Steam Stats</b>.\n\n"
-        "Помогу узнать всё о любом Steam-профиле:\n"
-        "🎮 игры, ⏱️ часы, 💎 платины, 💰 стоимость,\n"
-        "👥 друзья и даже инвентарь CS2.\n\n"
-        "🚀 <b>Просто кидай ссылку или SteamID</b> — покажу меню действий.\n\n"
-        "📖 /help — все команды"
-    )
-
-
-@dp.message(Command("help"))
-async def cmd_help(message: Message):
-    await message.answer(
-        "📖 <b>Steam Stats — команды</b>\n\n"
-        "🔗 <b>Кидай ссылку или SteamID без команды</b> — "
-        "покажу профиль и меню действий\n\n"
-        "<b>Или используй команды:</b>\n"
-        "/steam &lt;ID&gt; — карточка профиля\n"
-        "/games &lt;ID&gt; — топ-10 игр + график\n"
-        "/report &lt;ID&gt; — полный отчёт (3–5 мин)\n"
-        "/friends &lt;ID&gt; — список друзей\n"
-        "/online &lt;ID&gt; — кто сейчас играет\n"
-        "/inventory &lt;ID&gt; — инвентарь CS2\n"
-        "/wrapped &lt;ID&gt; — PNG-карточка итогов\n"
-        "/compare &lt;ID1&gt; &lt;ID2&gt; — сравнить профили\n"
-        "/history — последние профили\n\n"
-        "💡 <b>Совет:</b> после команды без ID использую последний профиль."
-    )
-
-
-@dp.message(Command("history"))
-async def cmd_history(message: Message):
-    hist = user_history.get(message.from_user.id, [])
-    if not hist:
-        await message.answer(
-            "📭 История пуста.\n\n"
-            "Кинь ссылку или SteamID — и я запомню."
-        )
-        return
-
-    rows = []
-    for sid, name in hist:
-        label = f"🎮 {name[:25]}"
-        rows.append([InlineKeyboardButton(text=label, callback_data=f"pick:{sid}")])
-    rows.append([InlineKeyboardButton(text="❌ Очистить", callback_data="hist_clear")])
-
-    await message.answer(
-        f"🕘 <b>Последние профили ({len(hist)})</b>\n\n"
-        f"Выбери один — покажу карточку.",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
-    )
-
-
-@dp.message(Command("steam"))
-async def cmd_steam(message: Message):
-    parts = message.text.split(maxsplit=1)
-    if len(parts) < 2:
-        uid = last_ids.get(message.from_user.id)
-        if uid:
-            await handle_steam_lookup(message, uid)
-        else:
-            await message.answer(
-                "💡 Просто кидай ссылку на профиль или SteamID.\n\n"
-                "Пример: <code>76561199266533112</code>"
-            )
-        return
-    await handle_steam_lookup(message, parts[1].strip())
-
-
-@dp.message(Command("games"))
-async def cmd_games(message: Message):
-    parts = message.text.split(maxsplit=1)
-    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
-    if not raw:
-        await message.answer(
-            "❌ Укажи SteamID.\nПример: <code>/games 76561198000000000</code>"
-        )
-        return
-
+async def do_games(message: Message, raw: str, user_id: int):
     status = await message.answer("⏳ Загружаю игры...")
-
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
         games, count = await asyncio.to_thread(api.get_owned_games, steam_id)
@@ -641,20 +552,12 @@ async def cmd_games(message: Message):
         await message.answer_photo(photo, caption="📊 Топ игр по времени")
 
     except Exception as e:
-        log.exception("games cmd error")
+        log.exception("games error")
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-@dp.message(Command("friends"))
-async def cmd_friends(message: Message):
-    parts = message.text.split(maxsplit=1)
-    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
-    if not raw:
-        await message.answer("❌ Пример: <code>/friends 76561198000000000</code>")
-        return
-
+async def do_friends(message: Message, raw: str, user_id: int):
     status = await message.answer("⏳ Загружаю друзей...")
-
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
         friends = await asyncio.to_thread(api.get_friend_list, steam_id)
@@ -719,20 +622,12 @@ async def cmd_friends(message: Message):
             await asyncio.sleep(0.5)
 
     except Exception as e:
-        log.exception("friends cmd error")
+        log.exception("friends error")
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-@dp.message(Command("online"))
-async def cmd_online(message: Message):
-    parts = message.text.split(maxsplit=1)
-    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
-    if not raw:
-        await message.answer("❌ Пример: <code>/online 76561198000000000</code>")
-        return
-
+async def do_online(message: Message, raw: str, user_id: int):
     status = await message.answer("⏳ Проверяю, кто онлайн...")
-
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
         friends = await asyncio.to_thread(api.get_friend_list, steam_id)
@@ -788,23 +683,15 @@ async def cmd_online(message: Message):
             await asyncio.sleep(0.5)
 
     except Exception as e:
-        log.exception("online cmd error")
+        log.exception("online error")
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-@dp.message(Command("inventory"))
-async def cmd_inventory(message: Message):
-    parts = message.text.split(maxsplit=1)
-    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
-    if not raw:
-        await message.answer("❌ Пример: <code>/inventory 76561198000000000</code>")
-        return
-
+async def do_inventory(message: Message, raw: str, user_id: int):
     status = await message.answer(
         f"⏳ Загружаю инвентарь CS2...\n\n"
         f"Проверю цены топ-{MAX_INVENTORY_TO_PRICE} предметов — 1–2 мин."
     )
-
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
         items = await asyncio.to_thread(api.get_cs2_inventory, steam_id, 730, 2)
@@ -923,20 +810,12 @@ async def cmd_inventory(message: Message):
             await asyncio.sleep(0.5)
 
     except Exception as e:
-        log.exception("inventory cmd error")
+        log.exception("inventory error")
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-@dp.message(Command("wrapped"))
-async def cmd_wrapped(message: Message):
-    parts = message.text.split(maxsplit=1)
-    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
-    if not raw:
-        await message.answer("❌ Пример: <code>/wrapped 76561198000000000</code>")
-        return
-
+async def do_wrapped(message: Message, raw: str, user_id: int):
     status = await message.answer("⏳ Собираю данные для карточки...\n\n2–4 минуты.")
-
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
 
@@ -1035,20 +914,12 @@ async def cmd_wrapped(message: Message):
         await message.answer_photo(photo, caption=caption)
 
     except Exception as e:
-        log.exception("wrapped cmd error")
+        log.exception("wrapped error")
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
-@dp.message(Command("report"))
-async def cmd_report(message: Message):
-    parts = message.text.split(maxsplit=1)
-    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
-    if not raw:
-        await message.answer("❌ Пример: <code>/report 76561198000000000</code>")
-        return
-
+async def do_report(message: Message, raw: str, user_id: int):
     status = await message.answer("⏳ <b>Запускаю полный отчёт...</b>\n\n3–5 минут.")
-
     try:
         steam_id = await asyncio.to_thread(resolve_id, raw)
 
@@ -1246,25 +1117,15 @@ async def cmd_report(message: Message):
                 log.error(f"Chart error: {e}")
 
     except Exception as e:
-        log.exception("report cmd error")
+        log.exception("report error")
         try:
             await status.edit_text(f"❌ Ошибка: {e}")
         except Exception:
             pass
 
 
-@dp.message(Command("compare"))
-async def cmd_compare(message: Message):
-    parts = message.text.split(maxsplit=2)
-    if len(parts) < 3:
-        await message.answer(
-            "❌ Пример: <code>/compare 76561198000000000 76561198000000001</code>"
-        )
-        return
-
-    raw1, raw2 = parts[1].strip(), parts[2].strip()
+async def do_compare(message: Message, raw1: str, raw2: str, user_id: int):
     status = await message.answer("⏳ Сравниваю...")
-
     try:
         id1 = await asyncio.to_thread(resolve_id, raw1)
         id2 = await asyncio.to_thread(resolve_id, raw2)
@@ -1301,59 +1162,192 @@ async def cmd_compare(message: Message):
         await status.edit_text(text)
 
     except Exception as e:
-        log.exception("compare cmd error")
+        log.exception("compare error")
         await status.edit_text(f"❌ Ошибка: {e}")
 
 
 # ============================================================
-# CALLBACK-КНОПКИ
+# КОМАНДЫ
+# ============================================================
+@dp.message(CommandStart())
+async def cmd_start(message: Message):
+    await message.answer(
+        "👋 Привет! Я <b>Steam Stats</b>.\n\n"
+        "🚀 <b>Кидай ссылку или SteamID</b> — покажу меню действий.\n\n"
+        "📖 /help — все команды\n"
+        "🕘 /history — последние профили"
+    )
+
+
+@dp.message(Command("help"))
+async def cmd_help(message: Message):
+    await message.answer(
+        "📖 <b>Steam Stats — команды</b>\n\n"
+        "🔗 <b>Кидай ссылку или SteamID без команды</b> — "
+        "покажу профиль и меню действий\n\n"
+        "<b>Команды:</b>\n"
+        "/steam &lt;ID&gt; — карточка профиля\n"
+        "/games &lt;ID&gt; — топ-10 игр + график\n"
+        "/report &lt;ID&gt; — полный отчёт (3–5 мин)\n"
+        "/friends &lt;ID&gt; — список друзей\n"
+        "/online &lt;ID&gt; — кто сейчас играет\n"
+        "/inventory &lt;ID&gt; — инвентарь CS2\n"
+        "/wrapped &lt;ID&gt; — PNG-карточка итогов\n"
+        "/compare &lt;ID1&gt; &lt;ID2&gt; — сравнить профили\n"
+        "/history — последние профили\n\n"
+        "💡 Команды без ID используют последний профиль."
+    )
+
+
+@dp.message(Command("history"))
+async def cmd_history(message: Message):
+    hist = user_history.get(message.from_user.id, [])
+    if not hist:
+        await message.answer("📭 История пуста. Кидай ссылку или SteamID.")
+        return
+
+    rows = []
+    for sid, name in hist:
+        label = f"🎮 {name[:25]}"
+        rows.append([InlineKeyboardButton(text=label, callback_data=f"pick:{sid}")])
+    rows.append([InlineKeyboardButton(text="❌ Очистить", callback_data="hist_clear")])
+
+    await message.answer(
+        f"🕘 <b>Последние профили ({len(hist)})</b>\n\nВыбери один:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
+    )
+
+
+@dp.message(Command("steam"))
+async def cmd_steam(message: Message):
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        uid = last_ids.get(message.from_user.id)
+        if uid:
+            await do_steam(message, uid, message.from_user.id)
+        else:
+            await message.answer(
+                "💡 Просто кидай ссылку или SteamID.\n"
+                "Пример: <code>76561199266533112</code>"
+            )
+        return
+    await do_steam(message, parts[1].strip(), message.from_user.id)
+
+
+@dp.message(Command("games"))
+async def cmd_games(message: Message):
+    parts = message.text.split(maxsplit=1)
+    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
+    if not raw:
+        await message.answer("❌ Пример: <code>/games 76561198000000000</code>")
+        return
+    await do_games(message, raw, message.from_user.id)
+
+
+@dp.message(Command("friends"))
+async def cmd_friends(message: Message):
+    parts = message.text.split(maxsplit=1)
+    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
+    if not raw:
+        await message.answer("❌ Пример: <code>/friends 76561198000000000</code>")
+        return
+    await do_friends(message, raw, message.from_user.id)
+
+
+@dp.message(Command("online"))
+async def cmd_online(message: Message):
+    parts = message.text.split(maxsplit=1)
+    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
+    if not raw:
+        await message.answer("❌ Пример: <code>/online 76561198000000000</code>")
+        return
+    await do_online(message, raw, message.from_user.id)
+
+
+@dp.message(Command("inventory"))
+async def cmd_inventory(message: Message):
+    parts = message.text.split(maxsplit=1)
+    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
+    if not raw:
+        await message.answer("❌ Пример: <code>/inventory 76561198000000000</code>")
+        return
+    await do_inventory(message, raw, message.from_user.id)
+
+
+@dp.message(Command("wrapped"))
+async def cmd_wrapped(message: Message):
+    parts = message.text.split(maxsplit=1)
+    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
+    if not raw:
+        await message.answer("❌ Пример: <code>/wrapped 76561198000000000</code>")
+        return
+    await do_wrapped(message, raw, message.from_user.id)
+
+
+@dp.message(Command("report"))
+async def cmd_report(message: Message):
+    parts = message.text.split(maxsplit=1)
+    raw = parts[1].strip() if len(parts) > 1 else last_ids.get(message.from_user.id)
+    if not raw:
+        await message.answer("❌ Пример: <code>/report 76561198000000000</code>")
+        return
+    await do_report(message, raw, message.from_user.id)
+
+
+@dp.message(Command("compare"))
+async def cmd_compare(message: Message):
+    parts = message.text.split(maxsplit=2)
+    if len(parts) < 3:
+        await message.answer(
+            "❌ Пример: <code>/compare 76561198000000000 76561198000000001</code>"
+        )
+        return
+    await do_compare(message, parts[1].strip(), parts[2].strip(), message.from_user.id)
+
+
+# ============================================================
+# CALLBACK-КНОПКИ (исправлено)
 # ============================================================
 @dp.callback_query(F.data.startswith("games:"))
 async def cb_games(call: CallbackQuery):
     steam_id = call.data.split(":", 1)[1]
     await call.answer("Загружаю игры...")
-    call.message.text = f"/games {steam_id}"
-    await cmd_games(call.message)
+    await do_games(call.message, steam_id, call.from_user.id)
 
 
 @dp.callback_query(F.data.startswith("report:"))
 async def cb_report(call: CallbackQuery):
     steam_id = call.data.split(":", 1)[1]
     await call.answer("Запускаю отчёт...")
-    call.message.text = f"/report {steam_id}"
-    await cmd_report(call.message)
+    await do_report(call.message, steam_id, call.from_user.id)
 
 
 @dp.callback_query(F.data.startswith("friends:"))
 async def cb_friends(call: CallbackQuery):
     steam_id = call.data.split(":", 1)[1]
     await call.answer("Загружаю друзей...")
-    call.message.text = f"/friends {steam_id}"
-    await cmd_friends(call.message)
+    await do_friends(call.message, steam_id, call.from_user.id)
 
 
 @dp.callback_query(F.data.startswith("online:"))
 async def cb_online(call: CallbackQuery):
     steam_id = call.data.split(":", 1)[1]
     await call.answer("Проверяю...")
-    call.message.text = f"/online {steam_id}"
-    await cmd_online(call.message)
+    await do_online(call.message, steam_id, call.from_user.id)
 
 
 @dp.callback_query(F.data.startswith("inventory:"))
 async def cb_inventory(call: CallbackQuery):
     steam_id = call.data.split(":", 1)[1]
     await call.answer("Загружаю инвентарь...")
-    call.message.text = f"/inventory {steam_id}"
-    await cmd_inventory(call.message)
+    await do_inventory(call.message, steam_id, call.from_user.id)
 
 
 @dp.callback_query(F.data.startswith("wrapped:"))
 async def cb_wrapped(call: CallbackQuery):
     steam_id = call.data.split(":", 1)[1]
     await call.answer("Собираю карточку...")
-    call.message.text = f"/wrapped {steam_id}"
-    await cmd_wrapped(call.message)
+    await do_wrapped(call.message, steam_id, call.from_user.id)
 
 
 @dp.callback_query(F.data == "history")
@@ -1378,14 +1372,13 @@ async def cb_history(call: CallbackQuery):
 async def cb_pick(call: CallbackQuery):
     steam_id = call.data.split(":", 1)[1]
     await call.answer("Загружаю профиль...")
-    # Переиспользуем логику handle_steam_lookup
-    await handle_steam_lookup(call.message, steam_id)
+    await do_steam(call.message, steam_id, call.from_user.id)
 
 
 @dp.callback_query(F.data == "hist_clear")
 async def cb_hist_clear(call: CallbackQuery):
     user_history[call.from_user.id] = []
-    await call.answer("История очищена", show_alert=False)
+    await call.answer("История очищена")
     try:
         await call.message.delete()
     except Exception:
@@ -1393,16 +1386,16 @@ async def cb_hist_clear(call: CallbackQuery):
 
 
 # ============================================================
-# АВТООБРАБОТКА: ссылка или SteamID без команды
+# АВТООБРАБОТКА
 # ============================================================
 @dp.message(F.text.regexp(r"^(https?://)?(www\.)?steamcommunity\.com/(id|profiles)/\S+"))
 async def auto_steam_link(message: Message):
-    await handle_steam_lookup(message, message.text.strip())
+    await do_steam(message, message.text.strip(), message.from_user.id)
 
 
 @dp.message(F.text.regexp(r"^\d{17}$"))
 async def auto_steam_id(message: Message):
-    await handle_steam_lookup(message, message.text.strip())
+    await do_steam(message, message.text.strip(), message.from_user.id)
 
 
 # ============================================================
