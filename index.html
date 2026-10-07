@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Steam Stats</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f0f1e;
+            color: #ffffff;
+            padding: 16px;
+            margin: 0;
+            min-height: 100vh;
+        }
+        .container { max-width: 500px; margin: 0 auto; padding-bottom: 30px; }
+
+        h1 {
+            color: #e94560;
+            text-align: center;
+            font-size: 1.8em;
+            margin: 10px 0 20px;
+        }
+
+        .search-box {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 15px;
+            margin-bottom: 15px;
+        }
+
+        input {
+            width: 100%;
+            padding: 14px;
+            border-radius: 10px;
+            border: 1px solid #0f3460;
+            background: #0f3460;
+            color: white;
+            font-size: 16px;
+            outline: none;
+        }
+        input::placeholder { color: #6a6a8a; }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            margin-top: 10px;
+            border-radius: 10px;
+            border: none;
+            background: #e94560;
+            color: white;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:active { background: #c73650; transform: scale(0.98); }
+        button:disabled { background: #555; cursor: not-allowed; }
+
+        .card {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 18px;
+            margin-bottom: 12px;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+        }
+
+        .avatar {
+            width: 100px;
+            height: 100px;
+            border-radius: 50%;
+            border: 3px solid #e94560;
+            display: block;
+            margin: 0 auto 12px;
+            object-fit: cover;
+        }
+
+        .nickname {
+            font-size: 1.4em;
+            font-weight: bold;
+            text-align: center;
+            margin-bottom: 4px;
+            word-break: break-word;
+        }
+
+        .country { text-align: center; color: #a0a0b0; margin-bottom: 12px; }
+
+        .vac-badge {
+            display: block;
+            padding: 8px 14px;
+            border-radius: 20px;
+            font-size: 0.9em;
+            font-weight: bold;
+            text-align: center;
+            margin: 0 auto;
+            width: fit-content;
+        }
+        .vac-badge.banned { background: #e74c3c; color: white; }
+        .vac-badge.clean { background: #2ecc71; color: white; }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-top: 12px;
+        }
+        .stat-item {
+            background: #0f3460;
+            padding: 12px;
+            border-radius: 10px;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 1.4em;
+            font-weight: bold;
+            color: #e94560;
+        }
+        .stat-label {
+            font-size: 0.85em;
+            color: #a0a0b0;
+            margin-top: 4px;
+        }
+
+        .section-title {
+            font-size: 1.1em;
+            font-weight: bold;
+            color: #f39c12;
+            margin: 20px 0 10px;
+        }
+
+        .game-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 0;
+            border-bottom: 1px solid #2a2a4a;
+        }
+        .game-row:last-child { border-bottom: none; }
+        .game-name {
+            flex: 1;
+            margin-right: 10px;
+            word-break: break-word;
+            font-size: 0.95em;
+        }
+        .game-hours {
+            color: #2ecc71;
+            font-weight: bold;
+            white-space: nowrap;
+            font-size: 0.9em;
+        }
+
+        .plat-row {
+            padding: 8px 0;
+            border-bottom: 1px solid #2a2a4a;
+            font-size: 0.9em;
+        }
+        .plat-row:last-child { border-bottom: none; }
+
+        .hidden { display: none !important; }
+
+        .spinner {
+            border: 4px solid #2a2a4a;
+            border-top: 4px solid #e94560;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 30px auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .error {
+            color: #e74c3c;
+            text-align: center;
+            padding: 15px;
+            background: rgba(231, 76, 60, 0.1);
+            border-radius: 10px;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎮 Steam Stats</h1>
+
+        <div class="search-box">
+            <input type="text" id="steam-input" placeholder="SteamID или ссылка на профиль" autocomplete="off">
+            <button id="load-btn">Показать статистику</button>
+        </div>
+
+        <div id="error" class="error hidden"></div>
+        <div id="loading" class="spinner hidden"></div>
+
+        <div id="result" class="hidden">
+            <div class="card">
+                <img id="avatar" class="avatar" src="" alt="" onerror="this.style.display='none'">
+                <div id="nickname" class="nickname"></div>
+                <div id="country" class="country"></div>
+                <div id="vac-badge" class="vac-badge"></div>
+
+                <div class="stats-grid">
+                    <div class="stat-item">
+                        <div class="stat-value" id="stat-games">—</div>
+                        <div class="stat-label">Игр</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="stat-hours">—</div>
+                        <div class="stat-label">Часов</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="stat-2weeks">—</div>
+                        <div class="stat-label">За 2 недели</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="stat-plat">—</div>
+                        <div class="stat-label">Платин</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="section-title">🎯 Топ-10 игр по времени</div>
+                <div id="top-games"></div>
+            </div>
+
+            <div class="card">
+                <div class="section-title">💎 Платины (100%)</div>
+                <div id="plats-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const tg = window.Telegram?.WebApp;
+        if (tg) {
+            tg.ready();
+            tg.expand();
+        }
+
+        const input = document.getElementById('steam-input');
+        const loadBtn = document.getElementById('load-btn');
+        const errorEl = document.getElementById('error');
+        const loadingEl = document.getElementById('loading');
+        const resultEl = document.getElementById('result');
+
+        let currentSteamId = null;
+
+        function showError(msg) {
+            errorEl.textContent = msg;
+            errorEl.classList.remove('hidden');
+        }
+        function hideError() {
+            errorEl.classList.add('hidden');
+        }
+
+        async function callApi(endpoint, body) {
+            const r = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const data = await r.json();
+            if (!r.ok) throw new Error(data.error || data.detail || 'Ошибка сервера');
+            return data;
+        }
+
+        loadBtn.addEventListener('click', async () => {
+            const raw = input.value.trim();
+            if (!raw) { showError('Введите SteamID или ссылку'); return; }
+
+            hideError();
+            resultEl.classList.add('hidden');
+            loadingEl.classList.remove('hidden');
+            loadBtn.disabled = true;
+
+            try {
+                // 1. Профиль
+                const profile = await callApi('/api/profile', { steam_id: raw });
+                currentSteamId = profile.steam_id;
+
+                document.getElementById('avatar').src = profile.avatar;
+                document.getElementById('nickname').textContent = profile.nickname;
+                document.getElementById('country').textContent = '🌍 ' + profile.country;
+
+                const vac = document.getElementById('vac-badge');
+                if (profile.vac_banned) {
+                    vac.textContent = '⚠️ VAC-БАН: ЕСТЬ (' + profile.vac_count + ')';
+                    vac.className = 'vac-badge banned';
+                } else if (profile.game_bans > 0) {
+                    vac.textContent = '⚠️ Game-баны: ' + profile.game_bans;
+                    vac.className = 'vac-badge banned';
+                } else {
+                    vac.textContent = '✅ VAC: НЕТ';
+                    vac.className = 'vac-badge clean';
+                }
+
+                // Показываем карточку сразу после профиля
+                resultEl.classList.remove('hidden');
+                loadingEl.classList.add('hidden');
+                loadBtn.disabled = false;
+
+                // 2. Игры (параллельно)
+                callApi('/api/games', { steam_id: currentSteamId }).then(g => {
+                    document.getElementById('stat-games').textContent = g.total;
+                    document.getElementById('stat-hours').textContent = Math.round(g.hours_total).toLocaleString('ru') + ' ч';
+                    document.getElementById('stat-2weeks').textContent = g.hours_2weeks + ' ч';
+
+                    const container = document.getElementById('top-games');
+                    container.innerHTML = '';
+                    g.top.slice(0, 10).forEach(gg => {
+                        const row = document.createElement('div');
+                        row.className = 'game-row';
+                        row.innerHTML = `
+                            <span class="game-name">${gg.name}</span>
+                            <span class="game-hours">${gg.hours} ч</span>
+                        `;
+                        container.appendChild(row);
+                    });
+                }).catch(e => { console.error('games:', e); });
+
+                // 3. Достижения (может занять 30-60 сек)
+                document.getElementById('plats-list').innerHTML = '<div style="color:#a0a0b0;text-align:center;padding:10px">⏳ Считаю платины, подождите...</div>';
+                callApi('/api/achievements', { steam_id: currentSteamId }).then(a => {
+                    document.getElementById('stat-plat').textContent = a.platinums;
+
+                    const list = document.getElementById('plats-list');
+                    if (a.list.length === 0) {
+                        list.innerHTML = '<div style="color:#a0a0b0;text-align:center;padding:10px">Платин не найдено</div>';
+                        return;
+                    }
+                    list.innerHTML = '';
+                    a.list.forEach(p => {
+                        const row = document.createElement('div');
+                        row.className = 'plat-row';
+                        row.innerHTML = `✅ ${p.name} — <b>${p.achieved}/${p.total}</b>`;
+                        list.appendChild(row);
+                    });
+                }).catch(e => {
+                    document.getElementById('plats-list').innerHTML =
+                        '<div style="color:#e74c3c;text-align:center;padding:10px">Ошибка загрузки платин</div>';
+                });
+
+            } catch (e) {
+                loadingEl.classList.add('hidden');
+                loadBtn.disabled = false;
+                showError(e.message);
+            }
+        });
+
+        // Enter — запустить
+        input.addEventListener('keydown', e => {
+            if (e.key === 'Enter') loadBtn.click();
+        });
+    </script>
+</body>
+</html>
