@@ -1,6 +1,6 @@
 """
 Steam Mini App — бот + веб-сервер.
-Исправлено: аватар на фронте, цены с ротацией UA и кэшем.
++ Клик по другу, полная статистика, кнопка «Назад».
 """
 
 import asyncio
@@ -39,9 +39,6 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 log = logging.getLogger("SteamMiniApp")
 
 
-# ============================================================
-# USER-AGENTS для ротации (Steam Store API любит разнообразие)
-# ============================================================
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
@@ -49,6 +46,7 @@ USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:122.0) Gecko/20100101 Firefox/122.0",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Safari/605.1.15",
 ]
+
 
 def get_random_headers():
     return {
@@ -60,16 +58,8 @@ def get_random_headers():
     }
 
 
-# ============================================================
-# Кэш цен (в памяти)
-# ============================================================
-_price_cache = {}       # appid -> (price_rub, is_free, ts)
-_PRICE_TTL = 86400      # 24 часа
-
-
-# ============================================================
-# КУРСЫ ВАЛЮТ
-# ============================================================
+_price_cache = {}
+_PRICE_TTL = 86400
 _rates_cache = {"ts": 0, "usd_to_rub": 95.0, "kzt_to_rub": 0.20, "eur_to_rub": 100.0}
 
 
@@ -90,17 +80,11 @@ def update_rates():
         if data2.get("result") == "success":
             _rates_cache["kzt_to_rub"] = data2["rates"].get("RUB", 0.20)
         _rates_cache["ts"] = now
-        log.info(f"Курсы: USD={_rates_cache['usd_to_rub']:.2f} ₽, "
-                 f"KZT={_rates_cache['kzt_to_rub']:.4f} ₽, "
-                 f"EUR={_rates_cache['eur_to_rub']:.2f} ₽")
     except Exception as e:
         log.warning(f"Ошибка курса: {e}")
         _rates_cache["ts"] = now
 
 
-# ============================================================
-# STEAM API
-# ============================================================
 class SteamAPI:
     BASE = "https://api.steampowered.com"
     STORE = "https://store.steampowered.com/api"
@@ -215,26 +199,16 @@ class SteamAPI:
         except Exception:
             return []
 
-    # ========================================================
-    # ГЛАВНОЕ: получение цены с ротацией UA + кэшем
-    # ========================================================
     def get_game_price_rub(self, appid):
-        """
-        Возвращает (price_rub, is_free, source_region).
-        Использует кэш + ротацию UA + 3 региона.
-        """
-        # Кэш
         cached = _price_cache.get(appid)
         if cached and time.time() - cached[2] < _PRICE_TTL:
             return cached[0], cached[1], "cache"
 
         url = f"{self.STORE}/appdetails"
 
-        # 1) Пробуем официальный запрос с полным ответом (без filters)
         for cc in REGIONS_ORDER:
-            for _ in range(2):  # 2 попытки на регион
+            for _ in range(2):
                 try:
-                    # Иногда помогает "l=russian" — Steam считает запрос "живым"
                     r = requests.get(
                         url,
                         params={"appids": appid, "cc": cc, "l": "russian"},
@@ -246,7 +220,7 @@ class SteamAPI:
                         continue
                     app_data = r.json().get(str(appid), {})
                     if not app_data.get("success"):
-                        break  # успешный ответ, но игры нет — переходим к след. региону
+                        break
                     info = app_data.get("data", {})
                     if info.get("is_free"):
                         _price_cache[appid] = (0.0, True, time.time())
@@ -259,7 +233,6 @@ class SteamAPI:
                     if initial <= 0:
                         break
 
-                    # Конвертация в рубли
                     if currency == "RUB":
                         price_rub = initial
                     elif currency == "USD":
@@ -275,12 +248,10 @@ class SteamAPI:
                         _price_cache[appid] = (price_rub, False, time.time())
                         return price_rub, False, cc
                     break
-                except Exception as e:
-                    log.debug(f"price {appid} cc={cc}: {e}")
+                except Exception:
                     time.sleep(0.5)
                     continue
 
-        # 2) Fallback — SteamSpy API (неофициальный, но открытый)
         try:
             r = requests.get(
                 f"https://steamspy.com/api.php?request=appdetails&appid={appid}",
@@ -289,7 +260,6 @@ class SteamAPI:
             )
             if r.status_code == 200:
                 data = r.json()
-                # SteamSpy отдаёт цену в центах USD
                 price_cents = data.get("price", 0)
                 if price_cents and int(price_cents) > 0:
                     price_rub = (int(price_cents) / 100.0) * _rates_cache["usd_to_rub"]
@@ -298,7 +268,6 @@ class SteamAPI:
         except Exception:
             pass
 
-        # 3) Не удалось — кэшируем как "недоступно" на 6 часов, чтобы не долбить
         _price_cache[appid] = (0.0, False, time.time())
         return 0.0, False, None
 
@@ -385,9 +354,6 @@ def resolve_id(text: str) -> str:
     return text
 
 
-# ============================================================
-# BOT
-# ============================================================
 bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
 dp = Dispatcher()
 
@@ -409,9 +375,6 @@ async def start_bot():
     await dp.start_polling(bot)
 
 
-# ============================================================
-# FASTAPI
-# ============================================================
 app = FastAPI(title="Steam Mini App")
 app.add_middleware(CORSMiddleware, allow_origins=["*"],
                     allow_methods=["*"], allow_headers=["*"])
@@ -514,16 +477,18 @@ async def api_friends(request: Request):
 
         in_game, online, offline = [], [], []
         for p in profiles:
+            sid = p.get("steamid", "")
             name = p.get("personaname", "—")
             avatar = p.get("avatar", "")
             state = p.get("personastate", 0)
             game = p.get("gameextrainfo", "")
+            entry = {"steam_id": sid, "name": name, "avatar": avatar}
             if game:
-                in_game.append({"name": name, "avatar": avatar, "game": game})
+                in_game.append({**entry, "game": game})
             elif state == 1:
-                online.append({"name": name, "avatar": avatar})
+                online.append(entry)
             else:
-                offline.append({"name": name, "avatar": avatar})
+                offline.append(entry)
 
         in_game.sort(key=lambda x: x["name"].lower())
         online.sort(key=lambda x: x["name"].lower())
@@ -632,7 +597,6 @@ async def api_achievements(request: Request):
 
 @app.post("/api/prices")
 async def api_prices(request: Request):
-    """Стоимость библиотеки. Ротация UA + SteamSpy fallback + кэш."""
     try:
         update_rates()
 
@@ -650,18 +614,15 @@ async def api_prices(request: Request):
 
         total_rub = 0.0
         priced = free = unavailable = 0
-        regions_used = {}
 
         def fetch(g):
             try:
                 price, is_free, cc = api.get_game_price_rub(g["appid"])
-                # Случайная пауза 0.3-0.7 сек — меньше палева
                 time.sleep(0.3 + random.random() * 0.4)
                 return price, is_free, cc
             except Exception:
                 return 0.0, False, None
 
-        # 2 потока — самые безопасные для Steam Store API
         with ThreadPoolExecutor(max_workers=2) as ex:
             for price, is_free, cc in ex.map(fetch, all_games):
                 if is_free:
@@ -669,25 +630,17 @@ async def api_prices(request: Request):
                 elif price > 0:
                     total_rub += price
                     priced += 1
-                    regions_used[cc] = regions_used.get(cc, 0) + 1
                 else:
                     unavailable += 1
 
         hint = None
         if priced == 0 and unavailable > 0:
-            hint = ("Steam Store API недоступен с сервера. "
-                    "Попробуй другой тариф BotHost или подожди 10 минут.")
-        elif priced > 0 and priced < len(all_games) * 0.3:
-            hint = f"Найдено цен только для {priced} игр — Steam ограничивает запросы."
-
-        log.info(f"Prices: priced={priced}, free={free}, "
-                 f"unavailable={unavailable}, total={total_rub:.2f} ₽, regions={regions_used}")
+            hint = "Steam Store API недоступен с сервера"
 
         return JSONResponse({
             "total_rub": round(total_rub, 2),
             "priced": priced, "free": free,
             "unavailable": unavailable, "checked": len(all_games),
-            "regions_used": regions_used,
             "hint": hint,
         })
     except Exception as e:
