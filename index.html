@@ -6,55 +6,140 @@
     <title>Steam Stats</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
+        :root {
+            --bg1: #0f0f1e; --bg2: #1a1a2e;
+            --card: rgba(22, 33, 62, 0.85);
+            --card-border: rgba(42, 42, 74, 0.6);
+            --input-bg: #0f3460;
+            --input-border: #0f3460;
+            --stat-bg1: #0f3460; --stat-bg2: #0a2540;
+            --text: #ffffff; --text-dim: #a0a0b0; --text-muted: #6a6a8a;
+            --accent: #e94560; --accent2: #c73650;
+            --success: #2ecc71; --warning: #f39c12; --danger: #e74c3c;
+            --divider: rgba(42, 42, 74, 0.5);
+            --skeleton1: #1a2a4a; --skeleton2: #2a3a5a;
+        }
+        [data-theme="light"] {
+            --bg1: #f0f0f5; --bg2: #e8e8f0;
+            --card: rgba(255, 255, 255, 0.9);
+            --card-border: rgba(200, 200, 220, 0.8);
+            --input-bg: #ffffff;
+            --input-border: #d0d0e0;
+            --stat-bg1: #ffffff; --stat-bg2: #f0f0f8;
+            --text: #1a1a2e; --text-dim: #505060; --text-muted: #808090;
+            --divider: rgba(200, 200, 220, 0.6);
+            --skeleton1: #e0e0ec; --skeleton2: #d0d0e0;
+        }
+
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         html { scroll-behavior: smooth; }
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(180deg, #0f0f1e 0%, #1a1a2e 100%);
+            background: linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
             background-attachment: fixed;
-            color: #fff; padding: 16px; margin: 0; min-height: 100vh;
+            color: var(--text);
+            padding: 16px; margin: 0; min-height: 100vh;
             overflow-x: hidden;
+            transition: background 0.4s ease, color 0.4s ease;
         }
         .container { max-width: 500px; margin: 0 auto; padding-bottom: 40px; }
 
+        /* ===== Theme Toggle ===== */
+        .theme-toggle {
+            position: fixed; top: 12px; right: 12px;
+            width: 42px; height: 42px; border-radius: 50%;
+            background: var(--card);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--card-border);
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; z-index: 100;
+            font-size: 20px;
+            transition: transform 0.3s ease, background 0.3s;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        }
+        .theme-toggle:active { transform: scale(0.9) rotate(45deg); }
+
+        /* ===== Pull to refresh ===== */
+        .pull-indicator {
+            position: fixed; top: 8px; left: 50%;
+            transform: translateX(-50%) translateY(-60px);
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: 20px; padding: 8px 16px;
+            font-size: 0.85em; color: var(--text-dim);
+            transition: transform 0.3s ease;
+            z-index: 90;
+            pointer-events: none;
+        }
+        .pull-indicator.active { transform: translateX(-50%) translateY(0); }
+
+        /* ===== Header ===== */
         .header { text-align: center; margin: 10px 0 25px; animation: fadeInDown 0.6s ease-out; }
         .header h1 {
-            color: #e94560; font-size: 2em; margin: 0; letter-spacing: -0.5px;
+            color: var(--accent); font-size: 2em; margin: 0; letter-spacing: -0.5px;
             text-shadow: 0 0 20px rgba(233, 69, 96, 0.4);
         }
-        .header p { color: #6a6a8a; font-size: 0.85em; margin: 6px 0 0; }
+        .header p { color: var(--text-muted); font-size: 0.85em; margin: 6px 0 0; }
 
+        /* ===== Search ===== */
         .search-box {
-            background: rgba(22, 33, 62, 0.8);
-            backdrop-filter: blur(10px);
+            background: var(--card); backdrop-filter: blur(10px);
             border-radius: 16px; padding: 16px; margin-bottom: 16px;
             border: 1px solid rgba(233, 69, 96, 0.15);
             animation: fadeInUp 0.6s ease-out;
+            transition: background 0.3s;
         }
         input {
             width: 100%; padding: 14px 16px; border-radius: 12px;
-            border: 1px solid #0f3460; background: #0f3460; color: white;
-            font-size: 16px; outline: none; transition: all 0.3s ease;
+            border: 1px solid var(--input-border);
+            background: var(--input-bg); color: var(--text);
+            font-size: 16px; outline: none;
+            transition: all 0.3s ease;
         }
-        input:focus { border-color: #e94560; box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.15); }
-        input::placeholder { color: #6a6a8a; }
+        input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.15); }
+        input::placeholder { color: var(--text-muted); }
         button {
             width: 100%; padding: 14px; margin-top: 10px; border-radius: 12px;
-            border: none; background: linear-gradient(135deg, #e94560, #c73650);
+            border: none;
+            background: linear-gradient(135deg, var(--accent), var(--accent2));
             color: white; font-size: 16px; font-weight: 600; cursor: pointer;
-            transition: all 0.25s ease; box-shadow: 0 4px 15px rgba(233, 69, 96, 0.3);
+            transition: all 0.25s ease;
+            box-shadow: 0 4px 15px rgba(233, 69, 96, 0.3);
         }
         button:active { transform: scale(0.97); }
         button:disabled { background: #555; box-shadow: none; cursor: not-allowed; }
 
+        /* ===== History chips ===== */
+        .history-row {
+            display: flex; gap: 6px; margin-top: 10px;
+            overflow-x: auto; padding-bottom: 4px;
+            scrollbar-width: none;
+        }
+        .history-row::-webkit-scrollbar { display: none; }
+        .history-chip {
+            flex-shrink: 0; padding: 6px 12px; border-radius: 20px;
+            background: var(--input-bg); color: var(--text);
+            font-size: 0.78em; cursor: pointer;
+            border: 1px solid transparent;
+            transition: all 0.2s ease;
+            white-space: nowrap;
+        }
+        .history-chip:active {
+            background: var(--accent); color: white;
+            transform: scale(0.95);
+        }
+
+        /* ===== Cards ===== */
         .card {
-            background: rgba(22, 33, 62, 0.85);
-            backdrop-filter: blur(10px);
+            background: var(--card); backdrop-filter: blur(10px);
             border-radius: 16px; padding: 18px; margin-bottom: 14px;
-            border: 1px solid rgba(42, 42, 74, 0.6);
+            border: 1px solid var(--card-border);
             box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
             opacity: 0; transform: translateY(15px);
             animation: slideUp 0.5s ease-out forwards;
+            transition: background 0.3s, border-color 0.3s;
+            overflow: hidden;
         }
         .card:nth-child(1) { animation-delay: 0.05s; }
         .card:nth-child(2) { animation-delay: 0.1s; }
@@ -63,19 +148,53 @@
         .card:nth-child(5) { animation-delay: 0.25s; }
         .card:nth-child(6) { animation-delay: 0.3s; }
 
+        /* ===== Collapsible ===== */
+        .card.collapsed .card-body {
+            max-height: 0;
+            opacity: 0;
+            margin-top: 0;
+        }
+        .card-body {
+            max-height: 5000px;
+            opacity: 1;
+            overflow: hidden;
+            transition: max-height 0.4s ease, opacity 0.3s ease, margin-top 0.3s;
+        }
+        .section-title {
+            font-size: 1.05em; font-weight: 700; color: var(--warning);
+            margin: 0; display: flex; align-items: center; gap: 8px;
+            cursor: pointer; user-select: none;
+            justify-content: space-between;
+        }
+        .section-title .chevron {
+            font-size: 0.8em; transition: transform 0.3s;
+            color: var(--text-muted);
+        }
+        .card.collapsed .chevron { transform: rotate(-90deg); }
+
+        /* ===== Avatar ===== */
         .avatar {
             width: 110px; height: 110px; border-radius: 50%;
-            border: 3px solid #e94560; display: block; margin: 0 auto 14px;
+            border: 3px solid var(--accent); display: block; margin: 0 auto 14px;
             object-fit: cover; box-shadow: 0 0 25px rgba(233, 69, 96, 0.35);
             transition: transform 0.3s ease;
         }
         .avatar:active { transform: scale(1.05); }
+        .avatar-placeholder {
+            width: 110px; height: 110px; border-radius: 50%;
+            background: linear-gradient(135deg, var(--skeleton1), var(--skeleton2));
+            display: block; margin: 0 auto 14px;
+            border: 3px solid var(--accent);
+            animation: shimmer 1.5s infinite;
+            background-size: 200% 100%;
+        }
 
         .nickname {
             font-size: 1.5em; font-weight: 700; text-align: center;
             margin-bottom: 4px; word-break: break-word; letter-spacing: -0.3px;
+            color: var(--text);
         }
-        .country { text-align: center; color: #a0a0b0; margin-bottom: 14px; font-size: 0.9em; }
+        .country { text-align: center; color: var(--text-dim); margin-bottom: 14px; font-size: 0.9em; }
 
         .vac-badge {
             display: block; padding: 8px 16px; border-radius: 20px;
@@ -92,70 +211,72 @@
             color: white; box-shadow: 0 0 15px rgba(46, 204, 113, 0.4);
         }
 
+        /* ===== Stats grid ===== */
         .stats-grid {
             display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px;
         }
         .stat-item {
-            background: linear-gradient(135deg, #0f3460, #0a2540);
+            background: linear-gradient(135deg, var(--stat-bg1), var(--stat-bg2));
             padding: 14px 12px; border-radius: 12px; text-align: center;
             border: 1px solid rgba(233, 69, 96, 0.1);
-            transition: all 0.3s ease;
+            transition: transform 0.3s ease;
         }
-        .stat-value {
-            font-size: 1.5em; font-weight: 700; color: #e94560; line-height: 1.1;
-        }
+        .stat-item:active { transform: scale(0.97); }
+        .stat-value { font-size: 1.5em; font-weight: 700; color: var(--accent); line-height: 1.1; }
         .stat-label {
-            font-size: 0.78em; color: #a0a0b0; margin-top: 5px;
+            font-size: 0.78em; color: var(--text-dim); margin-top: 5px;
             text-transform: uppercase; letter-spacing: 0.5px;
         }
 
-        .section-title {
-            font-size: 1.05em; font-weight: 700; color: #f39c12;
-            margin: 0 0 12px; display: flex; align-items: center; gap: 8px;
-        }
-
+        /* ===== Rows ===== */
         .game-row, .plat-row, .rare-row, .friend-row {
             display: flex; justify-content: space-between; align-items: center;
-            padding: 10px 0; border-bottom: 1px solid rgba(42, 42, 74, 0.5);
+            padding: 10px 0; border-bottom: 1px solid var(--divider);
             opacity: 0; animation: fadeIn 0.4s ease-out forwards;
         }
         .game-row:last-child, .plat-row:last-child,
         .rare-row:last-child, .friend-row:last-child { border-bottom: none; }
 
-        .game-name { flex: 1; margin-right: 10px; word-break: break-word; font-size: 0.92em; color: #e0e0e0; }
-        .game-hours { color: #2ecc71; font-weight: 600; white-space: nowrap; font-size: 0.88em; }
+        .game-name { flex: 1; margin-right: 10px; word-break: break-word; font-size: 0.92em; color: var(--text); }
+        .game-hours { color: var(--success); font-weight: 600; white-space: nowrap; font-size: 0.88em; }
 
         .plat-row { font-size: 0.9em; }
-        .plat-name { color: #e0e0e0; }
-        .plat-count { color: #2ecc71; font-weight: 600; float: right; }
+        .plat-name { color: var(--text); }
+        .plat-count { color: var(--success); font-weight: 600; float: right; }
 
         .rare-row { font-size: 0.88em; }
-        .rare-game { color: #a0a0b0; font-size: 0.82em; }
-        .rare-percent { color: #e74c3c; font-weight: 700; float: right; font-size: 0.9em; }
+        .rare-game { color: var(--text-dim); font-size: 0.82em; }
+        .rare-percent { color: var(--danger); font-weight: 700; float: right; font-size: 0.9em; }
 
-        /* ===== Друзья ===== */
+        /* ===== Friends ===== */
+        .friend-search {
+            width: 100%; padding: 8px 12px; border-radius: 10px;
+            background: var(--input-bg); border: 1px solid var(--input-border);
+            color: var(--text); font-size: 0.85em; outline: none;
+            margin-bottom: 10px; box-sizing: border-box;
+        }
         .friend-categories {
             display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
             margin-bottom: 14px;
         }
         .friend-cat {
-            background: linear-gradient(135deg, #0f3460, #0a2540);
+            background: linear-gradient(135deg, var(--stat-bg1), var(--stat-bg2));
             padding: 12px 8px; border-radius: 12px; text-align: center;
             border: 1px solid rgba(233, 69, 96, 0.1);
             transition: transform 0.2s ease;
         }
         .friend-cat:active { transform: scale(0.97); }
         .friend-cat-value { font-size: 1.4em; font-weight: 700; line-height: 1.1; }
-        .friend-cat-label { font-size: 0.72em; color: #a0a0b0; margin-top: 4px; }
-        .friend-cat.playing .friend-cat-value { color: #e94560; }
-        .friend-cat.online .friend-cat-value { color: #2ecc71; }
-        .friend-cat.offline .friend-cat-value { color: #6a6a8a; }
+        .friend-cat-label { font-size: 0.72em; color: var(--text-dim); margin-top: 4px; }
+        .friend-cat.playing .friend-cat-value { color: var(--accent); }
+        .friend-cat.online .friend-cat-value { color: var(--success); }
+        .friend-cat.offline .friend-cat-value { color: var(--text-muted); }
 
         .friend-section-header {
             display: flex; align-items: center; gap: 8px;
             padding: 10px 0 6px; font-size: 0.95em;
-            font-weight: 600; color: #a0a0b0;
-            border-top: 1px solid rgba(42, 42, 74, 0.4);
+            font-weight: 600; color: var(--text-dim);
+            border-top: 1px solid var(--divider);
             margin-top: 8px;
         }
         .friend-section-header:first-child { border-top: none; margin-top: 0; }
@@ -163,57 +284,70 @@
             width: 8px; height: 8px; border-radius: 50%;
         }
         .friend-section-header.playing .dot {
-            background: #e94560; box-shadow: 0 0 8px #e94560;
+            background: var(--accent); box-shadow: 0 0 8px var(--accent);
             animation: pulse-dot 1.5s infinite;
         }
         .friend-section-header.online .dot {
-            background: #2ecc71; box-shadow: 0 0 8px #2ecc71;
+            background: var(--success); box-shadow: 0 0 8px var(--success);
         }
-        .friend-section-header.offline .dot { background: #6a6a8a; }
+        .friend-section-header.offline .dot { background: var(--text-muted); }
 
-        .friend-row {
-            display: flex; justify-content: space-between; align-items: center;
-            padding: 8px 0; font-size: 0.9em;
-            border-bottom: 1px solid rgba(42, 42, 74, 0.3);
-        }
+        .friend-row { padding: 8px 0; font-size: 0.9em; border-bottom: 1px solid var(--divider); }
         .friend-avatar {
             width: 28px; height: 28px; border-radius: 50%;
             margin-right: 10px; flex-shrink: 0; object-fit: cover;
         }
         .friend-name {
-            flex: 1; color: #e0e0e0; word-break: break-word;
+            flex: 1; color: var(--text); word-break: break-word;
             display: flex; align-items: center;
         }
         .friend-game {
-            color: #e94560; font-size: 0.82em; font-style: italic;
+            color: var(--accent); font-size: 0.82em; font-style: italic;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
             max-width: 140px; text-align: right;
         }
 
+        /* ===== Skeleton ===== */
         .skeleton {
-            background: linear-gradient(90deg, #1a2a4a 25%, #2a3a5a 50%, #1a2a4a 75%);
+            background: linear-gradient(90deg, var(--skeleton1) 25%, var(--skeleton2) 50%, var(--skeleton1) 75%);
             background-size: 200% 100%;
             animation: shimmer 1.5s infinite;
             border-radius: 8px; height: 40px; margin: 8px 0;
         }
         .skeleton.short { height: 20px; width: 60%; }
+        .skeleton-circle {
+            width: 110px; height: 110px; border-radius: 50%;
+            background: linear-gradient(90deg, var(--skeleton1) 25%, var(--skeleton2) 50%, var(--skeleton1) 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.5s infinite;
+            margin: 0 auto 14px;
+            border: 3px solid var(--accent);
+        }
+        .skeleton-line {
+            height: 16px; width: 50%; margin: 8px auto;
+            background: linear-gradient(90deg, var(--skeleton1) 25%, var(--skeleton2) 50%, var(--skeleton1) 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.5s infinite;
+            border-radius: 8px;
+        }
+        .skeleton-line.long { width: 70%; }
 
         .progress-bar {
-            width: 100%; height: 4px; background: #1a2a4a;
+            width: 100%; height: 4px; background: var(--skeleton1);
             border-radius: 2px; margin: 12px 0;
             overflow: hidden; position: relative;
         }
         .progress-bar::after {
             content: ''; position: absolute; top: 0; left: 0;
             height: 100%; width: 30%;
-            background: linear-gradient(90deg, transparent, #e94560, transparent);
+            background: linear-gradient(90deg, transparent, var(--accent), transparent);
             animation: progress 1.5s ease-in-out infinite;
         }
 
-        .info-line { color: #6a6a8a; text-align: center; padding: 8px 0; font-size: 0.82em; }
+        .info-line { color: var(--text-muted); text-align: center; padding: 8px 0; font-size: 0.82em; }
 
         .error {
-            color: #e74c3c; text-align: center; padding: 14px;
+            color: var(--danger); text-align: center; padding: 14px;
             background: rgba(231, 76, 60, 0.1);
             border: 1px solid rgba(231, 76, 60, 0.3);
             border-radius: 12px; margin-top: 10px;
@@ -222,7 +356,7 @@
 
         .spinner {
             border: 3px solid rgba(42, 42, 74, 0.5);
-            border-top: 3px solid #e94560;
+            border-top: 3px solid var(--accent);
             border-radius: 50%; width: 36px; height: 36px;
             animation: spin 1s linear infinite; margin: 30px auto;
         }
@@ -242,6 +376,9 @@
     </style>
 </head>
 <body>
+    <div class="theme-toggle" id="theme-toggle">🌙</div>
+    <div class="pull-indicator" id="pull-indicator">↓ Потяни для обновления</div>
+
     <div class="container">
         <div class="header">
             <h1>🎮 Steam Stats</h1>
@@ -250,6 +387,7 @@
 
         <div class="search-box">
             <input type="text" id="steam-input" placeholder="SteamID или ссылка" autocomplete="off">
+            <div class="history-row hidden" id="history-row"></div>
             <button id="load-btn">Показать статистику</button>
         </div>
 
@@ -258,70 +396,85 @@
 
         <div id="result" class="hidden">
             <div class="card">
-                <img id="avatar" class="avatar" src="" alt="" onerror="this.style.display='none'">
-                <div id="nickname" class="nickname"></div>
-                <div id="country" class="country"></div>
-                <div id="vac-badge" class="vac-badge"></div>
-                <div class="stats-grid">
-                    <div class="stat-item">
-                        <div class="stat-value" id="stat-games">—</div>
-                        <div class="stat-label">Игр</div>
+                <div class="card-body">
+                    <div id="avatar-wrap">
+                        <div class="skeleton-circle"></div>
+                        <div class="skeleton-line long"></div>
+                        <div class="skeleton-line"></div>
                     </div>
-                    <div class="stat-item">
-                        <div class="stat-value" id="stat-hours">—</div>
-                        <div class="stat-label">Часов</div>
+                    <img id="avatar" class="avatar hidden" src="" alt="" onerror="this.style.display='none'">
+                    <div id="nickname" class="nickname hidden"></div>
+                    <div id="country" class="country hidden"></div>
+                    <div id="vac-badge" class="vac-badge hidden"></div>
+                    <div class="stats-grid">
+                        <div class="stat-item">
+                            <div class="stat-value" id="stat-games">—</div>
+                            <div class="stat-label">Игр</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value" id="stat-hours">—</div>
+                            <div class="stat-label">Часов</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value" id="stat-2weeks">—</div>
+                            <div class="stat-label">За 2 недели</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-value" id="stat-ach">—</div>
+                            <div class="stat-label">Достижений</div>
+                        </div>
                     </div>
-                    <div class="stat-item">
-                        <div class="stat-value" id="stat-2weeks">—</div>
-                        <div class="stat-label">За 2 недели</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="section-title">💰 Стоимость библиотеки <span class="chevron">▼</span></div>
+                <div class="card-body">
+                    <div id="price-content">
+                        <div class="skeleton"></div>
+                        <div class="skeleton short"></div>
                     </div>
-                    <div class="stat-item">
-                        <div class="stat-value" id="stat-ach">—</div>
-                        <div class="stat-label">Достижений</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="section-title">👥 Друзья <span class="chevron">▼</span></div>
+                <div class="card-body">
+                    <div id="friends-content">
+                        <div class="skeleton"></div>
+                        <div class="skeleton short"></div>
                     </div>
                 </div>
             </div>
 
             <div class="card">
-                <div class="section-title">💰 Стоимость библиотеки</div>
-                <div id="price-content">
-                    <div class="skeleton"></div>
-                    <div class="skeleton short"></div>
-                </div>
-            </div>
-
-            <!-- ДРУЗЬЯ -->
-            <div class="card">
-                <div class="section-title">👥 Друзья</div>
-                <div id="friends-content">
-                    <div class="skeleton"></div>
-                    <div class="skeleton short"></div>
+                <div class="section-title">🎯 Топ-10 игр по времени <span class="chevron">▼</span></div>
+                <div class="card-body">
+                    <div id="top-games">
+                        <div class="skeleton"></div>
+                        <div class="skeleton"></div>
+                    </div>
                 </div>
             </div>
 
             <div class="card">
-                <div class="section-title">🎯 Топ-10 игр по времени</div>
-                <div id="top-games">
-                    <div class="skeleton"></div>
-                    <div class="skeleton"></div>
-                    <div class="skeleton"></div>
+                <div class="section-title">💎 Платины (100%) <span class="chevron">▼</span></div>
+                <div class="card-body">
+                    <div id="plat-info" class="info-line"></div>
+                    <div id="plats-list">
+                        <div class="progress-bar"></div>
+                        <div class="info-line">⏳ Сканирую все игры... 1–3 минуты</div>
+                    </div>
                 </div>
             </div>
 
             <div class="card">
-                <div class="section-title">💎 Платины (100%)</div>
-                <div id="plat-info" class="info-line"></div>
-                <div id="plats-list">
-                    <div class="progress-bar"></div>
-                    <div class="info-line">⏳ Сканирую все игры... 1–3 минуты</div>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🔥 Топ-10 редких достижений</div>
-                <div id="rare-list">
-                    <div class="skeleton"></div>
-                    <div class="skeleton"></div>
+                <div class="section-title">🔥 Топ-10 редких достижений <span class="chevron">▼</span></div>
+                <div class="card-body">
+                    <div id="rare-list">
+                        <div class="skeleton"></div>
+                        <div class="skeleton"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -331,12 +484,110 @@
         const tg = window.Telegram?.WebApp;
         if (tg) { tg.ready(); tg.expand(); }
 
+        // ===== Haptic helper =====
+        function haptic(type = 'light') {
+            try { tg?.HapticFeedback?.impactOccurred(type); } catch (e) {}
+        }
+        function hapticNotify(type = 'success') {
+            try { tg?.HapticFeedback?.notificationOccurred(type); } catch (e) {}
+        }
+
+        // ===== Theme =====
+        const themeBtn = document.getElementById('theme-toggle');
+        const savedTheme = localStorage.getItem('steam_theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+        themeBtn.textContent = savedTheme === 'dark' ? '🌙' : '☀️';
+
+        themeBtn.addEventListener('click', () => {
+            haptic('medium');
+            const cur = document.documentElement.getAttribute('data-theme');
+            const next = cur === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', next);
+            themeBtn.textContent = next === 'dark' ? '🌙' : '☀️';
+            themeBtn.style.transform = 'scale(1.2) rotate(360deg)';
+            setTimeout(() => themeBtn.style.transform = '', 300);
+            localStorage.setItem('steam_theme', next);
+        });
+
+        // ===== History =====
+        const HISTORY_KEY = 'steam_history';
+        function getHistory() {
+            try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); }
+            catch (e) { return []; }
+        }
+        function addToHistory(id) {
+            let h = getHistory().filter(x => x !== id);
+            h.unshift(id);
+            h = h.slice(0, 5);
+            localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
+            renderHistory();
+        }
+        function renderHistory() {
+            const h = getHistory();
+            const row = document.getElementById('history-row');
+            if (h.length === 0) { row.classList.add('hidden'); return; }
+            row.classList.remove('hidden');
+            row.innerHTML = '';
+            h.forEach(id => {
+                const chip = document.createElement('div');
+                chip.className = 'history-chip';
+                chip.textContent = id.length > 12 ? id.slice(0, 8) + '...' + id.slice(-3) : id;
+                chip.addEventListener('click', () => {
+                    haptic('light');
+                    input.value = id;
+                    loadBtn.click();
+                });
+                row.appendChild(chip);
+            });
+        }
+
+        // ===== Auto-fill last ID =====
         const input = document.getElementById('steam-input');
         const loadBtn = document.getElementById('load-btn');
         const errorEl = document.getElementById('error');
         const loadingEl = document.getElementById('loading');
         const resultEl = document.getElementById('result');
 
+        const lastId = localStorage.getItem('steam_last_id');
+        if (lastId) input.value = lastId;
+        renderHistory();
+
+        // ===== Collapsible cards =====
+        document.querySelectorAll('.section-title').forEach(title => {
+            title.addEventListener('click', () => {
+                haptic('light');
+                title.parentElement.classList.toggle('collapsed');
+            });
+        });
+
+        // ===== Pull to refresh =====
+        let touchStart = 0;
+        let pulling = false;
+        const pullIndicator = document.getElementById('pull-indicator');
+
+        document.addEventListener('touchstart', e => {
+            if (window.scrollY === 0) { touchStart = e.touches[0].clientY; pulling = true; }
+        }, { passive: true });
+
+        document.addEventListener('touchmove', e => {
+            if (!pulling) return;
+            const dy = e.touches[0].clientY - touchStart;
+            if (dy > 60 && window.scrollY === 0) {
+                pullIndicator.classList.add('active');
+                pullIndicator.textContent = '↑ Отпусти для обновления';
+            }
+        }, { passive: true });
+
+        document.addEventListener('touchend', () => {
+            if (pullIndicator.classList.contains('active')) {
+                pullIndicator.classList.remove('active');
+                haptic('medium');
+                if (input.value.trim()) loadBtn.click();
+            }
+            pulling = false;
+        });
+
+        // ===== Utils =====
         function showError(msg) { errorEl.textContent = msg; errorEl.classList.remove('hidden'); }
         function hideError() { errorEl.classList.add('hidden'); }
 
@@ -345,8 +596,7 @@
             const startTime = performance.now();
             const isFloat = target % 1 !== 0;
             function update(now) {
-                const elapsed = now - startTime;
-                const progress = Math.min(elapsed / duration, 1);
+                const progress = Math.min((now - startTime) / duration, 1);
                 const eased = 1 - Math.pow(1 - progress, 3);
                 const current = target * eased;
                 el.textContent = (isFloat
@@ -375,15 +625,23 @@
             })[c]);
         }
 
+        // ===== Main load =====
         loadBtn.addEventListener('click', async () => {
             const raw = input.value.trim();
-            if (!raw) { showError('Введите SteamID или ссылку'); return; }
+            if (!raw) { showError('Введите SteamID или ссылку'); hapticNotify('error'); return; }
 
+            haptic('medium');
             hideError();
             resultEl.classList.add('hidden');
             loadingEl.classList.remove('hidden');
             loadBtn.disabled = true;
 
+            // Сброс
+            document.getElementById('avatar-wrap').classList.remove('hidden');
+            document.getElementById('avatar').classList.add('hidden');
+            document.getElementById('nickname').classList.add('hidden');
+            document.getElementById('country').classList.add('hidden');
+            document.getElementById('vac-badge').classList.add('hidden');
             document.getElementById('price-content').innerHTML = '<div class="skeleton"></div><div class="skeleton short"></div>';
             document.getElementById('friends-content').innerHTML = '<div class="skeleton"></div><div class="skeleton short"></div>';
             document.getElementById('top-games').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
@@ -396,11 +654,19 @@
                 const profile = await callApi('/api/profile', { steam_id: raw });
                 const currentSteamId = profile.steam_id;
 
+                localStorage.setItem('steam_last_id', raw);
+                addToHistory(raw);
+
+                document.getElementById('avatar-wrap').classList.add('hidden');
                 document.getElementById('avatar').src = profile.avatar;
+                document.getElementById('avatar').classList.remove('hidden');
                 document.getElementById('nickname').textContent = profile.nickname;
+                document.getElementById('nickname').classList.remove('hidden');
                 document.getElementById('country').textContent = '🌍 ' + profile.country;
+                document.getElementById('country').classList.remove('hidden');
 
                 const vac = document.getElementById('vac-badge');
+                vac.classList.remove('hidden');
                 if (profile.vac_banned) {
                     vac.textContent = '⚠️ VAC-БАН: ЕСТЬ (' + profile.vac_count + ')';
                     vac.className = 'vac-badge banned';
@@ -415,6 +681,7 @@
                 resultEl.classList.remove('hidden');
                 loadingEl.classList.add('hidden');
                 loadBtn.disabled = false;
+                hapticNotify('success');
 
                 // Игры
                 callApi('/api/games', { steam_id: currentSteamId }).then(g => {
@@ -430,8 +697,6 @@
                         row.innerHTML = `<span class="game-name">${escapeHtml(gg.name)}</span><span class="game-hours">${gg.hours} ч</span>`;
                         c.appendChild(row);
                     });
-                }).catch(() => {
-                    document.getElementById('top-games').innerHTML = '<div class="info-line">Ошибка</div>';
                 });
 
                 // Друзья
@@ -453,58 +718,51 @@
                             </div>
                         </div>
                         <div class="info-line" style="padding:0 0 10px">Всего друзей: ${f.total}</div>
+                        <input type="text" class="friend-search" id="friend-search" placeholder="🔍 Поиск друга...">
+                        <div id="friend-list-container"></div>
                     `;
-
-                    if (f.in_game.length > 0) {
-                        html += `<div class="friend-section-header playing">
-                            <span class="dot"></span>Сейчас играют (${f.in_game_count})
-                        </div>`;
-                        f.in_game.forEach(fr => {
-                            html += `<div class="friend-row">
-                                <div class="friend-name">
-                                    ${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}
-                                    ${escapeHtml(fr.name)}
-                                </div>
-                                <div class="friend-game" title="${escapeHtml(fr.game)}">🎮 ${escapeHtml(fr.game)}</div>
-                            </div>`;
-                        });
-                    }
-
-                    if (f.online.length > 0) {
-                        html += `<div class="friend-section-header online">
-                            <span class="dot"></span>В сети (${f.online_count})
-                        </div>`;
-                        f.online.slice(0, 30).forEach(fr => {
-                            html += `<div class="friend-row">
-                                <div class="friend-name">
-                                    ${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}
-                                    ${escapeHtml(fr.name)}
-                                </div>
-                            </div>`;
-                        });
-                        if (f.online_count > 30) {
-                            html += `<div class="info-line">...и ещё ${f.online_count - 30}</div>`;
-                        }
-                    }
-
-                    if (f.offline.length > 0) {
-                        html += `<div class="friend-section-header offline">
-                            <span class="dot"></span>Не в сети (${f.offline_count})
-                        </div>`;
-                        f.offline.slice(0, 20).forEach(fr => {
-                            html += `<div class="friend-row">
-                                <div class="friend-name">
-                                    ${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}
-                                    ${escapeHtml(fr.name)}
-                                </div>
-                            </div>`;
-                        });
-                        if (f.offline_count > 20) {
-                            html += `<div class="info-line">...и ещё ${f.offline_count - 20}</div>`;
-                        }
-                    }
-
                     c.innerHTML = html;
+
+                    // Функция рендера списка
+                    function renderFriends(filter = '') {
+                        filter = filter.toLowerCase();
+                        let h = '';
+                        const fgame = f.in_game.filter(x => x.name.toLowerCase().includes(filter));
+                        const fonline = f.online.filter(x => x.name.toLowerCase().includes(filter));
+                        const foffline = f.offline.filter(x => x.name.toLowerCase().includes(filter));
+
+                        if (fgame.length > 0) {
+                            h += `<div class="friend-section-header playing"><span class="dot"></span>Сейчас играют (${fgame.length})</div>`;
+                            fgame.forEach(fr => {
+                                h += `<div class="friend-row">
+                                    <div class="friend-name">${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}${escapeHtml(fr.name)}</div>
+                                    <div class="friend-game" title="${escapeHtml(fr.game)}">🎮 ${escapeHtml(fr.game)}</div>
+                                </div>`;
+                            });
+                        }
+                        if (fonline.length > 0) {
+                            h += `<div class="friend-section-header online"><span class="dot"></span>В сети (${fonline.length})</div>`;
+                            fonline.slice(0, 30).forEach(fr => {
+                                h += `<div class="friend-row"><div class="friend-name">${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}${escapeHtml(fr.name)}</div></div>`;
+                            });
+                        }
+                        if (foffline.length > 0) {
+                            h += `<div class="friend-section-header offline"><span class="dot"></span>Не в сети (${foffline.length})</div>`;
+                            foffline.slice(0, 20).forEach(fr => {
+                                h += `<div class="friend-row"><div class="friend-name">${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}${escapeHtml(fr.name)}</div></div>`;
+                            });
+                        }
+                        if (!h) h = '<div class="info-line">Никого не найдено</div>';
+                        document.getElementById('friend-list-container').innerHTML = h;
+                    }
+                    renderFriends();
+
+                    const searchInput = document.getElementById('friend-search');
+                    if (searchInput) {
+                        searchInput.addEventListener('input', e => {
+                            renderFriends(e.target.value);
+                        });
+                    }
                 }).catch(e => {
                     document.getElementById('friends-content').innerHTML =
                         '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
@@ -563,6 +821,7 @@
                 loadingEl.classList.add('hidden');
                 loadBtn.disabled = false;
                 showError(e.message);
+                hapticNotify('error');
             }
         });
 
