@@ -28,7 +28,6 @@
             --divider: rgba(200,200,220,0.6);
             --skeleton1: #e0e0ec; --skeleton2: #d0d0e0;
         }
-
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         html { scroll-behavior: smooth; }
         body {
@@ -39,7 +38,6 @@
             overflow-x: hidden; transition: background 0.4s, color 0.4s;
         }
         .container { max-width: 500px; margin: 0 auto; padding-bottom: 40px; }
-
         .theme-toggle {
             position: fixed; top: 12px; right: 12px;
             width: 42px; height: 42px; border-radius: 50%;
@@ -50,7 +48,18 @@
             box-shadow: 0 4px 12px rgba(0,0,0,0.2);
         }
         .theme-toggle:active { transform: scale(0.9); }
-
+        .back-btn {
+            position: fixed; top: 12px; left: 12px;
+            height: 42px; padding: 0 16px; border-radius: 21px;
+            background: var(--card); backdrop-filter: blur(10px);
+            border: 1px solid var(--card-border);
+            display: none; align-items: center; gap: 6px;
+            cursor: pointer; z-index: 100;
+            font-size: 14px; font-weight: 600; color: var(--text);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+        }
+        .back-btn:active { transform: scale(0.95); }
+        .back-btn.visible { display: flex; }
         .pull-indicator {
             position: fixed; top: 8px; left: 50%;
             transform: translateX(-50%) translateY(-60px);
@@ -60,14 +69,12 @@
             transition: transform 0.3s; z-index: 90; pointer-events: none;
         }
         .pull-indicator.active { transform: translateX(-50%) translateY(0); }
-
         .header { text-align: center; margin: 10px 0 25px; animation: fadeInDown 0.6s; }
         .header h1 {
             color: var(--accent); font-size: 2em; margin: 0;
             text-shadow: 0 0 20px rgba(233,69,96,0.4);
         }
         .header p { color: var(--text-muted); font-size: 0.85em; margin: 6px 0 0; }
-
         .search-box {
             background: var(--card); backdrop-filter: blur(10px);
             border-radius: 16px; padding: 16px; margin-bottom: 16px;
@@ -82,7 +89,6 @@
         }
         input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(233,69,96,0.15); }
         input::placeholder { color: var(--text-muted); }
-
         button {
             width: 100%; padding: 14px; margin-top: 10px; border-radius: 12px;
             border: none;
@@ -97,7 +103,6 @@
             background: var(--input-bg); color: var(--text);
             box-shadow: none; font-size: 14px; padding: 10px; margin-top: 6px;
         }
-
         .history-row, .fav-row {
             display: flex; gap: 6px; margin-top: 10px;
             overflow-x: auto; padding-bottom: 4px; scrollbar-width: none;
@@ -119,7 +124,6 @@
             white-space: nowrap;
         }
         .fav-chip .remove { opacity: 0.7; padding-left: 4px; }
-
         .card {
             background: var(--card); backdrop-filter: blur(10px);
             border-radius: 16px; padding: 18px; margin-bottom: 14px;
@@ -145,8 +149,6 @@
             font-size: 0.8em; transition: transform 0.3s; color: var(--text-muted);
         }
         .card.collapsed .chevron { transform: rotate(-90deg); }
-
-        /* Профиль — аватар слева от ника */
         .profile-header {
             display: flex; align-items: center; gap: 16px;
             margin-bottom: 16px;
@@ -160,31 +162,18 @@
             background-size: 200% 100%;
             animation: shimmer 1.5s infinite;
             overflow: hidden;
-            position: relative;
         }
-        .profile-avatar-wrap.loaded {
-            animation: none;
-            background: var(--stat-bg1);
-        }
+        .profile-avatar-wrap.loaded { animation: none; background: var(--stat-bg1); }
         .profile-avatar-wrap img {
-            width: 100%; height: 100%;
-            object-fit: cover;
-            display: block;
+            width: 100%; height: 100%; object-fit: cover; display: block;
         }
         .profile-avatar-wrap img.hidden-img { display: none; }
-
-        .profile-info {
-            flex: 1; min-width: 0;
-            display: flex; flex-direction: column; gap: 6px;
-        }
+        .profile-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
         .profile-info .nickname {
             font-size: 1.25em; font-weight: 700;
             word-break: break-word; line-height: 1.2;
-            color: var(--text);
         }
-        .profile-info .country {
-            color: var(--text-dim); font-size: 0.85em;
-        }
+        .profile-info .country { color: var(--text-dim); font-size: 0.85em; }
         .profile-info .vac-badge {
             display: inline-block; width: fit-content;
             padding: 5px 12px; border-radius: 14px;
@@ -200,7 +189,6 @@
             color: white;
             box-shadow: 0 0 10px rgba(46,204,113,0.3);
         }
-
         .stats-grid {
             display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px;
         }
@@ -214,14 +202,11 @@
             font-size: 0.78em; color: var(--text-dim); margin-top: 5px;
             text-transform: uppercase; letter-spacing: 0.5px;
         }
-
         .profile-price {
-            margin-top: 12px;
-            padding: 12px 16px;
+            margin-top: 12px; padding: 12px 16px;
             background: linear-gradient(135deg, rgba(243,156,18,0.15), rgba(230,126,34,0.1));
             border: 1px solid rgba(243,156,18,0.3);
-            border-radius: 12px;
-            text-align: center;
+            border-radius: 12px; text-align: center;
         }
         .profile-price .pp-label {
             color: var(--text-dim); font-size: 0.78em;
@@ -231,19 +216,14 @@
             color: var(--warning); font-size: 1.4em; font-weight: 700;
             margin-top: 4px;
         }
-        .profile-price .pp-sub {
-            color: var(--text-muted); font-size: 0.75em;
-            margin-top: 4px;
-        }
-
-        .game-row, .plat-row, .rare-row, .friend-row, .inv-row, .wl-row {
+        .profile-price .pp-sub { color: var(--text-muted); font-size: 0.75em; margin-top: 4px; }
+        .game-row, .plat-row, .rare-row, .inv-row, .wl-row {
             display: flex; justify-content: space-between; align-items: center;
             padding: 10px 0; border-bottom: 1px solid var(--divider);
             opacity: 0; animation: fadeIn 0.4s ease-out forwards;
         }
         .game-row:last-child, .plat-row:last-child, .rare-row:last-child,
-        .friend-row:last-child, .inv-row:last-child, .wl-row:last-child { border-bottom: none; }
-
+        .inv-row:last-child, .wl-row:last-child { border-bottom: none; }
         .game-name, .inv-name, .wl-name {
             flex: 1; margin-right: 10px; word-break: break-word;
             font-size: 0.92em; color: var(--text);
@@ -257,15 +237,12 @@
             flex-shrink: 0; object-fit: contain;
         }
         .inv-row { display: flex; align-items: center; }
-
         .plat-name { color: var(--text); }
         .plat-count { color: var(--success); font-weight: 600; float: right; }
         .plat-row { font-size: 0.9em; }
-
         .rare-game { color: var(--text-dim); font-size: 0.82em; }
         .rare-percent { color: var(--danger); font-weight: 700; float: right; font-size: 0.9em; }
         .rare-row { font-size: 0.88em; }
-
         .friend-categories {
             display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px;
         }
@@ -279,9 +256,7 @@
         .friend-cat.playing .friend-cat-value { color: var(--accent); }
         .friend-cat.online .friend-cat-value { color: var(--success); }
         .friend-cat.offline .friend-cat-value { color: var(--text-muted); }
-
         .friend-search { padding: 10px 12px !important; font-size: 0.85em !important; margin-bottom: 10px; }
-
         .friend-section-header {
             display: flex; align-items: center; gap: 8px;
             padding: 10px 0 6px; font-size: 0.95em; font-weight: 600;
@@ -289,21 +264,31 @@
         }
         .friend-section-header:first-child { border-top: none; margin-top: 0; }
         .friend-section-header .dot { width: 8px; height: 8px; border-radius: 50%; }
-        .friend-section-header.playing .dot {
-            background: var(--accent); box-shadow: 0 0 8px var(--accent);
-        }
+        .friend-section-header.playing .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
         .friend-section-header.online .dot { background: var(--success); box-shadow: 0 0 8px var(--success); }
         .friend-section-header.offline .dot { background: var(--text-muted); }
-
-        .friend-row { padding: 8px 0; font-size: 0.9em; }
-        .friend-avatar { width: 28px; height: 28px; border-radius: 50%; margin-right: 10px; flex-shrink: 0; }
+        .friend-row {
+            padding: 10px 8px; font-size: 0.9em;
+            border-bottom: 1px solid var(--divider);
+            display: flex; align-items: center; justify-content: space-between;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.15s;
+        }
+        .friend-row:last-child { border-bottom: none; }
+        .friend-row:active { background: rgba(233,69,96,0.1); transform: scale(0.99); }
+        .friend-avatar {
+            width: 32px; height: 32px; border-radius: 50%;
+            margin-right: 10px; flex-shrink: 0; object-fit: cover;
+            background: var(--skeleton1);
+        }
         .friend-name { flex: 1; display: flex; align-items: center; color: var(--text); }
         .friend-game {
             color: var(--accent); font-size: 0.82em; font-style: italic;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
             max-width: 140px; text-align: right;
         }
-
+        .friend-arrow { color: var(--text-muted); font-size: 1.1em; margin-left: 8px; flex-shrink: 0; }
         .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
         .compare-card {
             background: linear-gradient(135deg, var(--stat-bg1), var(--stat-bg2));
@@ -327,21 +312,18 @@
             text-align: center; font-size: 1.1em; color: var(--warning);
             font-weight: 700; margin: 12px 0;
         }
-
         .qr-box { text-align: center; padding: 10px 0; }
         .qr-box img { width: 200px; height: 200px; border-radius: 12px; background: white; padding: 10px; }
         .qr-box .qr-url {
             font-size: 0.8em; color: var(--text-muted);
             word-break: break-all; padding: 8px 0;
         }
-
         .skeleton {
             background: linear-gradient(90deg, var(--skeleton1) 25%, var(--skeleton2) 50%, var(--skeleton1) 75%);
             background-size: 200% 100%; animation: shimmer 1.5s infinite;
             border-radius: 8px; height: 40px; margin: 8px 0;
         }
         .skeleton.short { height: 20px; width: 60%; }
-
         .progress-bar {
             width: 100%; height: 4px; background: var(--skeleton1);
             border-radius: 2px; margin: 12px 0; overflow: hidden; position: relative;
@@ -351,7 +333,6 @@
             background: linear-gradient(90deg, transparent, var(--accent), transparent);
             animation: progress 1.5s ease-in-out infinite;
         }
-
         .info-line { color: var(--text-muted); text-align: center; padding: 8px 0; font-size: 0.82em; }
         .error {
             color: var(--danger); text-align: center; padding: 14px;
@@ -364,7 +345,6 @@
             animation: spin 1s linear infinite; margin: 30px auto;
         }
         .hidden { display: none !important; }
-
         @keyframes spin { to { transform: rotate(360deg); } }
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
@@ -376,6 +356,7 @@
 </head>
 <body>
     <div class="theme-toggle" id="theme-toggle">🌙</div>
+    <div class="back-btn" id="back-btn">← Назад</div>
     <div class="pull-indicator" id="pull-indicator">↓ Потяни для обновления</div>
 
     <div class="container">
@@ -396,7 +377,6 @@
         <div id="loading" class="spinner hidden"></div>
 
         <div id="result" class="hidden">
-            <!-- ПРОФИЛЬ: аватар слева -->
             <div class="card">
                 <div class="profile-header">
                     <div class="profile-avatar-wrap" id="avatar-wrap">
@@ -408,14 +388,12 @@
                         <div class="vac-badge hidden" id="vac-badge"></div>
                     </div>
                 </div>
-
                 <div class="stats-grid">
                     <div class="stat-item"><div class="stat-value" id="stat-games">—</div><div class="stat-label">Игр</div></div>
                     <div class="stat-item"><div class="stat-value" id="stat-hours">—</div><div class="stat-label">Часов</div></div>
                     <div class="stat-item"><div class="stat-value" id="stat-2weeks">—</div><div class="stat-label">За 2 недели</div></div>
                     <div class="stat-item"><div class="stat-value" id="stat-ach">—</div><div class="stat-label">Достижений</div></div>
                 </div>
-
                 <div class="profile-price hidden" id="profile-price">
                     <div class="pp-label">💰 Стоимость библиотеки</div>
                     <div class="pp-value" id="pp-value">—</div>
@@ -423,7 +401,6 @@
                 </div>
             </div>
 
-            <!-- QR -->
             <div class="card">
                 <div class="section-title">📱 QR-код профиля <span class="chevron">▼</span></div>
                 <div class="card-body">
@@ -562,6 +539,19 @@
         const loadingEl = document.getElementById('loading');
         const resultEl = document.getElementById('result');
         const compareCard = document.getElementById('compare-card');
+        const backBtn = document.getElementById('back-btn');
+
+        const profileStack = [];
+        let currentLoadedId = null;
+
+        backBtn.addEventListener('click', () => {
+            if (profileStack.length === 0) return;
+            haptic('medium');
+            const prev = profileStack.pop();
+            currentLoadedId = prev;
+            backBtn.classList.toggle('visible', profileStack.length > 0);
+            loadProfile(prev, false);
+        });
 
         const lastId = localStorage.getItem('steam_last_id');
         if (lastId) input.value = lastId;
@@ -633,8 +623,7 @@
             })[c]);
         }
 
-        loadBtn.addEventListener('click', async () => {
-            const raw = input.value.trim();
+        async function loadProfile(raw, pushToStack = true) {
             if (!raw) { showError('Введите SteamID'); hapticNotify('error'); return; }
 
             haptic('medium');
@@ -644,12 +633,15 @@
             loadingEl.classList.remove('hidden');
             loadBtn.disabled = true;
 
-            // Сброс аватара
+            if (pushToStack && currentLoadedId && currentLoadedId !== raw) {
+                profileStack.push(currentLoadedId);
+                backBtn.classList.add('visible');
+            }
+
             const avatarWrap = document.getElementById('avatar-wrap');
+            avatarWrap.innerHTML = '<img id="avatar" src="" alt="" class="hidden-img">';
             const avatarImg = document.getElementById('avatar');
             avatarWrap.classList.remove('loaded');
-            avatarImg.classList.add('hidden-img');
-            avatarImg.src = '';
 
             document.getElementById('profile-price').classList.add('hidden');
             document.getElementById('friends-content').innerHTML = '<div class="skeleton"></div>';
@@ -668,11 +660,11 @@
                 const currentSteamId = profile.steam_id;
                 window.currentSteamId = currentSteamId;
                 window.currentNickname = profile.nickname;
+                currentLoadedId = currentSteamId;
 
                 localStorage.setItem('steam_last_id', raw);
                 addToHistory(raw);
 
-                // Загружаем аватар
                 if (profile.avatar) {
                     avatarImg.onload = () => {
                         avatarWrap.classList.add('loaded');
@@ -704,7 +696,6 @@
                     vac.className = 'vac-badge clean';
                 }
 
-                // QR
                 const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(profile.profile_url)}`;
                 document.getElementById('qr-box').innerHTML = `
                     <img src="${qrUrl}" alt="QR">
@@ -717,18 +708,14 @@
                 loadBtn.disabled = false;
                 hapticNotify('success');
 
-                // Стоимость
                 callApi('/api/prices', { steam_id: currentSteamId }).then(p => {
                     const pp = document.getElementById('profile-price');
                     pp.classList.remove('hidden');
                     document.getElementById('pp-value').textContent =
                         Math.round(p.total_rub).toLocaleString('ru') + ' ₽';
                     let sub = `Проверено ${p.checked} игр`;
-                    if (p.hint) {
-                        sub = '⚠️ ' + p.hint;
-                    } else {
-                        sub += ` • платных ${p.priced} • бесплатных ${p.free}`;
-                    }
+                    if (p.hint) sub = '⚠️ ' + p.hint;
+                    else sub += ` • платных ${p.priced} • бесплатных ${p.free}`;
                     document.getElementById('pp-sub').textContent = sub;
                 }).catch(() => {
                     const pp = document.getElementById('profile-price');
@@ -737,7 +724,6 @@
                     document.getElementById('pp-sub').textContent = 'Не удалось получить цены';
                 });
 
-                // Игры
                 callApi('/api/games', { steam_id: currentSteamId }).then(g => {
                     animateNumber(document.getElementById('stat-games'), g.total);
                     animateNumber(document.getElementById('stat-hours'), Math.round(g.hours_total));
@@ -753,7 +739,6 @@
                     });
                 });
 
-                // Друзья
                 callApi('/api/friends', { steam_id: currentSteamId }).then(f => {
                     const c = document.getElementById('friends-content');
                     c.innerHTML = `
@@ -762,7 +747,7 @@
                             <div class="friend-cat online"><div class="friend-cat-value">${f.online_count}</div><div class="friend-cat-label">🟢 В сети</div></div>
                             <div class="friend-cat offline"><div class="friend-cat-value">${f.offline_count}</div><div class="friend-cat-label">⚫ Оффлайн</div></div>
                         </div>
-                        <div class="info-line" style="padding:0 0 10px">Всего друзей: ${f.total}</div>
+                        <div class="info-line" style="padding:0 0 10px">Всего друзей: ${f.total} • нажми на друга, чтобы посмотреть профиль</div>
                         <input type="text" class="friend-search" id="friend-search" placeholder="🔍 Поиск друга...">
                         <div id="friend-list-container"></div>
                     `;
@@ -774,26 +759,46 @@
                         const fo = f.online.filter(x => x.name.toLowerCase().includes(filter));
                         const ff = f.offline.filter(x => x.name.toLowerCase().includes(filter));
 
+                        const rowHtml = (fr, game = '') => {
+                            const avatar = fr.avatar
+                                ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}" onerror="this.style.background='var(--skeleton1)'">`
+                                : `<div class="friend-avatar"></div>`;
+                            return `<div class="friend-row" data-sid="${escapeHtml(fr.steam_id || '')}">
+                                <div class="friend-name">${avatar}${escapeHtml(fr.name)}</div>
+                                ${game ? `<div class="friend-game">🎮 ${escapeHtml(game)}</div>` : ''}
+                                <div class="friend-arrow">→</div>
+                            </div>`;
+                        };
+
                         if (fg.length) {
                             h += `<div class="friend-section-header playing"><span class="dot"></span>Играют (${fg.length})</div>`;
-                            fg.slice(0, 50).forEach(fr => h += `<div class="friend-row"><div class="friend-name">${fr.avatar?`<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">`:''}${escapeHtml(fr.name)}</div><div class="friend-game">🎮 ${escapeHtml(fr.game)}</div></div>`);
+                            fg.slice(0, 50).forEach(fr => h += rowHtml(fr, fr.game));
                         }
                         if (fo.length) {
                             h += `<div class="friend-section-header online"><span class="dot"></span>В сети (${fo.length})</div>`;
-                            fo.slice(0, 50).forEach(fr => h += `<div class="friend-row"><div class="friend-name">${fr.avatar?`<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">`:''}${escapeHtml(fr.name)}</div></div>`);
+                            fo.slice(0, 50).forEach(fr => h += rowHtml(fr));
                         }
                         if (ff.length) {
                             h += `<div class="friend-section-header offline"><span class="dot"></span>Оффлайн (${ff.length})</div>`;
-                            ff.slice(0, 30).forEach(fr => h += `<div class="friend-row"><div class="friend-name">${fr.avatar?`<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">`:''}${escapeHtml(fr.name)}</div></div>`);
+                            ff.slice(0, 30).forEach(fr => h += rowHtml(fr));
                         }
                         if (!h) h = '<div class="info-line">Никого не найдено</div>';
                         document.getElementById('friend-list-container').innerHTML = h;
+
+                        document.querySelectorAll('#friend-list-container .friend-row').forEach(row => {
+                            row.addEventListener('click', () => {
+                                const sid = row.dataset.sid;
+                                if (!sid) return;
+                                haptic('medium');
+                                input.value = sid;
+                                loadProfile(sid, true);
+                            });
+                        });
                     }
                     renderFriends();
                     document.getElementById('friend-search')?.addEventListener('input', e => renderFriends(e.target.value));
                 });
 
-                // Инвентарь
                 callApi('/api/inventory', { steam_id: currentSteamId }).then(inv => {
                     const c = document.getElementById('inventory-content');
                     if (!inv.top || inv.top.length === 0) {
@@ -815,7 +820,6 @@
                     document.getElementById('inventory-content').innerHTML = '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
                 });
 
-                // Wishlist
                 callApi('/api/wishlist', { steam_id: currentSteamId }).then(w => {
                     const c = document.getElementById('wishlist-content');
                     if (!w.items || w.items.length === 0) {
@@ -835,7 +839,6 @@
                     document.getElementById('wishlist-content').innerHTML = '<div class="info-line">Wishlist скрыт</div>';
                 });
 
-                // Достижения
                 callApi('/api/achievements', { steam_id: currentSteamId }).then(a => {
                     animateNumber(document.getElementById('stat-ach'), a.total_achievements);
                     document.getElementById('plat-info').textContent =
@@ -873,7 +876,18 @@
                 loadBtn.disabled = false;
                 showError(e.message);
                 hapticNotify('error');
+                if (profileStack.length > 0) {
+                    currentLoadedId = profileStack[profileStack.length - 1];
+                }
             }
+        }
+
+        loadBtn.addEventListener('click', () => {
+            const raw = input.value.trim();
+            profileStack.length = 0;
+            currentLoadedId = null;
+            backBtn.classList.remove('visible');
+            loadProfile(raw, false);
         });
 
         favBtn.addEventListener('click', () => {
