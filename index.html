@@ -7,104 +7,53 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-
         html { scroll-behavior: smooth; }
-
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             background: linear-gradient(180deg, #0f0f1e 0%, #1a1a2e 100%);
             background-attachment: fixed;
-            color: #ffffff;
-            padding: 16px;
-            margin: 0;
-            min-height: 100vh;
+            color: #fff; padding: 16px; margin: 0; min-height: 100vh;
             overflow-x: hidden;
         }
-
         .container { max-width: 500px; margin: 0 auto; padding-bottom: 40px; }
 
-        /* ===== Заголовок ===== */
-        .header {
-            text-align: center;
-            margin: 10px 0 25px;
-            animation: fadeInDown 0.6s ease-out;
-        }
+        .header { text-align: center; margin: 10px 0 25px; animation: fadeInDown 0.6s ease-out; }
         .header h1 {
-            color: #e94560;
-            font-size: 2em;
-            margin: 0;
-            letter-spacing: -0.5px;
+            color: #e94560; font-size: 2em; margin: 0; letter-spacing: -0.5px;
             text-shadow: 0 0 20px rgba(233, 69, 96, 0.4);
         }
-        .header p {
-            color: #6a6a8a;
-            font-size: 0.85em;
-            margin: 6px 0 0;
-        }
+        .header p { color: #6a6a8a; font-size: 0.85em; margin: 6px 0 0; }
 
-        /* ===== Поиск ===== */
         .search-box {
             background: rgba(22, 33, 62, 0.8);
             backdrop-filter: blur(10px);
-            border-radius: 16px;
-            padding: 16px;
-            margin-bottom: 16px;
+            border-radius: 16px; padding: 16px; margin-bottom: 16px;
             border: 1px solid rgba(233, 69, 96, 0.15);
             animation: fadeInUp 0.6s ease-out;
         }
-
         input {
-            width: 100%;
-            padding: 14px 16px;
-            border-radius: 12px;
-            border: 1px solid #0f3460;
-            background: #0f3460;
-            color: white;
-            font-size: 16px;
-            outline: none;
-            transition: all 0.3s ease;
+            width: 100%; padding: 14px 16px; border-radius: 12px;
+            border: 1px solid #0f3460; background: #0f3460; color: white;
+            font-size: 16px; outline: none; transition: all 0.3s ease;
         }
-        input:focus {
-            border-color: #e94560;
-            box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.15);
-        }
+        input:focus { border-color: #e94560; box-shadow: 0 0 0 3px rgba(233, 69, 96, 0.15); }
         input::placeholder { color: #6a6a8a; }
-
         button {
-            width: 100%;
-            padding: 14px;
-            margin-top: 10px;
-            border-radius: 12px;
-            border: none;
-            background: linear-gradient(135deg, #e94560, #c73650);
-            color: white;
-            font-size: 16px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.25s ease;
-            box-shadow: 0 4px 15px rgba(233, 69, 96, 0.3);
+            width: 100%; padding: 14px; margin-top: 10px; border-radius: 12px;
+            border: none; background: linear-gradient(135deg, #e94560, #c73650);
+            color: white; font-size: 16px; font-weight: 600; cursor: pointer;
+            transition: all 0.25s ease; box-shadow: 0 4px 15px rgba(233, 69, 96, 0.3);
         }
-        button:active {
-            transform: scale(0.97);
-            box-shadow: 0 2px 8px rgba(233, 69, 96, 0.4);
-        }
-        button:disabled {
-            background: #555;
-            box-shadow: none;
-            cursor: not-allowed;
-        }
+        button:active { transform: scale(0.97); }
+        button:disabled { background: #555; box-shadow: none; cursor: not-allowed; }
 
-        /* ===== Карточки ===== */
         .card {
             background: rgba(22, 33, 62, 0.85);
             backdrop-filter: blur(10px);
-            border-radius: 16px;
-            padding: 18px;
-            margin-bottom: 14px;
+            border-radius: 16px; padding: 18px; margin-bottom: 14px;
             border: 1px solid rgba(42, 42, 74, 0.6);
             box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
-            opacity: 0;
-            transform: translateY(15px);
+            opacity: 0; transform: translateY(15px);
             animation: slideUp 0.5s ease-out forwards;
         }
         .card:nth-child(1) { animation-delay: 0.05s; }
@@ -112,274 +61,184 @@
         .card:nth-child(3) { animation-delay: 0.15s; }
         .card:nth-child(4) { animation-delay: 0.2s; }
         .card:nth-child(5) { animation-delay: 0.25s; }
+        .card:nth-child(6) { animation-delay: 0.3s; }
 
-        /* ===== Аватар ===== */
         .avatar {
-            width: 110px;
-            height: 110px;
-            border-radius: 50%;
-            border: 3px solid #e94560;
-            display: block;
-            margin: 0 auto 14px;
-            object-fit: cover;
-            box-shadow: 0 0 25px rgba(233, 69, 96, 0.35);
+            width: 110px; height: 110px; border-radius: 50%;
+            border: 3px solid #e94560; display: block; margin: 0 auto 14px;
+            object-fit: cover; box-shadow: 0 0 25px rgba(233, 69, 96, 0.35);
             transition: transform 0.3s ease;
         }
         .avatar:active { transform: scale(1.05); }
 
         .nickname {
-            font-size: 1.5em;
-            font-weight: 700;
-            text-align: center;
-            margin-bottom: 4px;
-            word-break: break-word;
-            letter-spacing: -0.3px;
+            font-size: 1.5em; font-weight: 700; text-align: center;
+            margin-bottom: 4px; word-break: break-word; letter-spacing: -0.3px;
         }
-
-        .country {
-            text-align: center;
-            color: #a0a0b0;
-            margin-bottom: 14px;
-            font-size: 0.9em;
-        }
+        .country { text-align: center; color: #a0a0b0; margin-bottom: 14px; font-size: 0.9em; }
 
         .vac-badge {
-            display: block;
-            padding: 8px 16px;
-            border-radius: 20px;
-            font-size: 0.9em;
-            font-weight: 600;
-            text-align: center;
-            margin: 0 auto;
-            width: fit-content;
+            display: block; padding: 8px 16px; border-radius: 20px;
+            font-size: 0.9em; font-weight: 600; text-align: center;
+            margin: 0 auto; width: fit-content;
             animation: pulse 2s ease-in-out infinite;
         }
         .vac-badge.banned {
             background: linear-gradient(135deg, #e74c3c, #c0392b);
-            color: white;
-            box-shadow: 0 0 15px rgba(231, 76, 60, 0.5);
+            color: white; box-shadow: 0 0 15px rgba(231, 76, 60, 0.5);
         }
         .vac-badge.clean {
             background: linear-gradient(135deg, #2ecc71, #27ae60);
-            color: white;
-            box-shadow: 0 0 15px rgba(46, 204, 113, 0.4);
+            color: white; box-shadow: 0 0 15px rgba(46, 204, 113, 0.4);
         }
 
-        /* ===== Сетка статистики ===== */
         .stats-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 10px;
-            margin-top: 16px;
+            display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px;
         }
         .stat-item {
             background: linear-gradient(135deg, #0f3460, #0a2540);
-            padding: 14px 12px;
-            border-radius: 12px;
-            text-align: center;
+            padding: 14px 12px; border-radius: 12px; text-align: center;
             border: 1px solid rgba(233, 69, 96, 0.1);
             transition: all 0.3s ease;
-            position: relative;
-            overflow: hidden;
         }
-        .stat-item::before {
-            content: '';
-            position: absolute;
-            top: 0; left: 0; right: 0;
-            height: 2px;
-            background: linear-gradient(90deg, transparent, #e94560, transparent);
-            opacity: 0;
-            transition: opacity 0.3s;
-        }
-        .stat-item:active::before { opacity: 1; }
-
         .stat-value {
-            font-size: 1.5em;
-            font-weight: 700;
-            color: #e94560;
-            line-height: 1.1;
-            transition: transform 0.3s ease;
+            font-size: 1.5em; font-weight: 700; color: #e94560; line-height: 1.1;
         }
         .stat-label {
-            font-size: 0.78em;
-            color: #a0a0b0;
-            margin-top: 5px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
+            font-size: 0.78em; color: #a0a0b0; margin-top: 5px;
+            text-transform: uppercase; letter-spacing: 0.5px;
         }
 
-        /* ===== Секции ===== */
         .section-title {
-            font-size: 1.05em;
-            font-weight: 700;
-            color: #f39c12;
-            margin: 0 0 12px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
+            font-size: 1.05em; font-weight: 700; color: #f39c12;
+            margin: 0 0 12px; display: flex; align-items: center; gap: 8px;
         }
 
-        /* ===== Строки игр ===== */
-        .game-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 10px 0;
-            border-bottom: 1px solid rgba(42, 42, 74, 0.5);
-            opacity: 0;
-            animation: fadeIn 0.4s ease-out forwards;
+        .game-row, .plat-row, .rare-row, .friend-row {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 10px 0; border-bottom: 1px solid rgba(42, 42, 74, 0.5);
+            opacity: 0; animation: fadeIn 0.4s ease-out forwards;
         }
-        .game-row:last-child { border-bottom: none; }
-        .game-name {
-            flex: 1;
-            margin-right: 10px;
-            word-break: break-word;
-            font-size: 0.92em;
-            color: #e0e0e0;
-        }
-        .game-hours {
-            color: #2ecc71;
-            font-weight: 600;
-            white-space: nowrap;
-            font-size: 0.88em;
-        }
+        .game-row:last-child, .plat-row:last-child,
+        .rare-row:last-child, .friend-row:last-child { border-bottom: none; }
 
-        /* ===== Платины ===== */
-        .plat-row {
-            padding: 10px 0;
-            border-bottom: 1px solid rgba(42, 42, 74, 0.5);
-            font-size: 0.9em;
-            opacity: 0;
-            animation: fadeIn 0.4s ease-out forwards;
-        }
-        .plat-row:last-child { border-bottom: none; }
+        .game-name { flex: 1; margin-right: 10px; word-break: break-word; font-size: 0.92em; color: #e0e0e0; }
+        .game-hours { color: #2ecc71; font-weight: 600; white-space: nowrap; font-size: 0.88em; }
+
+        .plat-row { font-size: 0.9em; }
         .plat-name { color: #e0e0e0; }
-        .plat-count {
-            color: #2ecc71;
-            font-weight: 600;
-            float: right;
-        }
+        .plat-count { color: #2ecc71; font-weight: 600; float: right; }
 
-        /* ===== Редкие ===== */
-        .rare-row {
-            padding: 10px 0;
-            border-bottom: 1px solid rgba(42, 42, 74, 0.5);
-            font-size: 0.88em;
-            opacity: 0;
-            animation: fadeIn 0.4s ease-out forwards;
-        }
-        .rare-row:last-child { border-bottom: none; }
+        .rare-row { font-size: 0.88em; }
         .rare-game { color: #a0a0b0; font-size: 0.82em; }
-        .rare-percent {
-            color: #e74c3c;
-            font-weight: 700;
-            float: right;
-            font-size: 0.9em;
+        .rare-percent { color: #e74c3c; font-weight: 700; float: right; font-size: 0.9em; }
+
+        /* ===== Друзья ===== */
+        .friend-categories {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+            margin-bottom: 14px;
+        }
+        .friend-cat {
+            background: linear-gradient(135deg, #0f3460, #0a2540);
+            padding: 12px 8px; border-radius: 12px; text-align: center;
+            border: 1px solid rgba(233, 69, 96, 0.1);
+            transition: transform 0.2s ease;
+        }
+        .friend-cat:active { transform: scale(0.97); }
+        .friend-cat-value { font-size: 1.4em; font-weight: 700; line-height: 1.1; }
+        .friend-cat-label { font-size: 0.72em; color: #a0a0b0; margin-top: 4px; }
+        .friend-cat.playing .friend-cat-value { color: #e94560; }
+        .friend-cat.online .friend-cat-value { color: #2ecc71; }
+        .friend-cat.offline .friend-cat-value { color: #6a6a8a; }
+
+        .friend-section-header {
+            display: flex; align-items: center; gap: 8px;
+            padding: 10px 0 6px; font-size: 0.95em;
+            font-weight: 600; color: #a0a0b0;
+            border-top: 1px solid rgba(42, 42, 74, 0.4);
+            margin-top: 8px;
+        }
+        .friend-section-header:first-child { border-top: none; margin-top: 0; }
+        .friend-section-header .dot {
+            width: 8px; height: 8px; border-radius: 50%;
+        }
+        .friend-section-header.playing .dot {
+            background: #e94560; box-shadow: 0 0 8px #e94560;
+            animation: pulse-dot 1.5s infinite;
+        }
+        .friend-section-header.online .dot {
+            background: #2ecc71; box-shadow: 0 0 8px #2ecc71;
+        }
+        .friend-section-header.offline .dot { background: #6a6a8a; }
+
+        .friend-row {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 8px 0; font-size: 0.9em;
+            border-bottom: 1px solid rgba(42, 42, 74, 0.3);
+        }
+        .friend-avatar {
+            width: 28px; height: 28px; border-radius: 50%;
+            margin-right: 10px; flex-shrink: 0; object-fit: cover;
+        }
+        .friend-name {
+            flex: 1; color: #e0e0e0; word-break: break-word;
+            display: flex; align-items: center;
+        }
+        .friend-game {
+            color: #e94560; font-size: 0.82em; font-style: italic;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            max-width: 140px; text-align: right;
         }
 
-        /* ===== Skeleton ===== */
         .skeleton {
             background: linear-gradient(90deg, #1a2a4a 25%, #2a3a5a 50%, #1a2a4a 75%);
             background-size: 200% 100%;
             animation: shimmer 1.5s infinite;
-            border-radius: 8px;
-            height: 40px;
-            margin: 8px 0;
+            border-radius: 8px; height: 40px; margin: 8px 0;
         }
         .skeleton.short { height: 20px; width: 60%; }
 
-        /* ===== Прогресс-бар ===== */
         .progress-bar {
-            width: 100%;
-            height: 4px;
-            background: #1a2a4a;
-            border-radius: 2px;
-            margin: 12px 0;
-            overflow: hidden;
-            position: relative;
+            width: 100%; height: 4px; background: #1a2a4a;
+            border-radius: 2px; margin: 12px 0;
+            overflow: hidden; position: relative;
         }
         .progress-bar::after {
-            content: '';
-            position: absolute;
-            top: 0; left: 0;
-            height: 100%;
-            width: 30%;
+            content: ''; position: absolute; top: 0; left: 0;
+            height: 100%; width: 30%;
             background: linear-gradient(90deg, transparent, #e94560, transparent);
             animation: progress 1.5s ease-in-out infinite;
         }
 
-        /* ===== Инфо-строки ===== */
-        .info-line {
-            color: #6a6a8a;
-            text-align: center;
-            padding: 8px 0;
-            font-size: 0.82em;
-        }
+        .info-line { color: #6a6a8a; text-align: center; padding: 8px 0; font-size: 0.82em; }
 
-        /* ===== Ошибка ===== */
         .error {
-            color: #e74c3c;
-            text-align: center;
-            padding: 14px;
+            color: #e74c3c; text-align: center; padding: 14px;
             background: rgba(231, 76, 60, 0.1);
             border: 1px solid rgba(231, 76, 60, 0.3);
-            border-radius: 12px;
-            margin-top: 10px;
+            border-radius: 12px; margin-top: 10px;
             animation: shake 0.5s ease-out;
         }
 
-        /* ===== Спиннер ===== */
         .spinner {
             border: 3px solid rgba(42, 42, 74, 0.5);
             border-top: 3px solid #e94560;
-            border-radius: 50%;
-            width: 36px;
-            height: 36px;
-            animation: spin 1s linear infinite;
-            margin: 30px auto;
+            border-radius: 50%; width: 36px; height: 36px;
+            animation: spin 1s linear infinite; margin: 30px auto;
         }
 
-        /* ===== Утилиты ===== */
         .hidden { display: none !important; }
 
-        /* ===== Анимации ===== */
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-        }
-        @keyframes fadeIn {
-            from { opacity: 0; }
-            to { opacity: 1; }
-        }
-        @keyframes fadeInUp {
-            from { opacity: 0; transform: translateY(20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes fadeInDown {
-            from { opacity: 0; transform: translateY(-20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes slideUp {
-            from { opacity: 0; transform: translateY(15px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes shimmer {
-            0% { background-position: 200% 0; }
-            100% { background-position: -200% 0; }
-        }
-        @keyframes progress {
-            0% { left: -30%; }
-            100% { left: 100%; }
-        }
-        @keyframes pulse {
-            0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.02); }
-        }
-        @keyframes shake {
-            0%, 100% { transform: translateX(0); }
-            25% { transform: translateX(-5px); }
-            75% { transform: translateX(5px); }
-        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes fadeInDown { from { opacity: 0; transform: translateY(-20px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes slideUp { to { opacity: 1; transform: translateY(0); } }
+        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        @keyframes progress { 0% { left: -30%; } 100% { left: 100%; } }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.02); } }
+        @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
     </style>
 </head>
 <body>
@@ -398,13 +257,11 @@
         <div id="loading" class="spinner hidden"></div>
 
         <div id="result" class="hidden">
-            <!-- Профиль -->
             <div class="card">
                 <img id="avatar" class="avatar" src="" alt="" onerror="this.style.display='none'">
                 <div id="nickname" class="nickname"></div>
                 <div id="country" class="country"></div>
                 <div id="vac-badge" class="vac-badge"></div>
-
                 <div class="stats-grid">
                     <div class="stat-item">
                         <div class="stat-value" id="stat-games">—</div>
@@ -425,7 +282,6 @@
                 </div>
             </div>
 
-            <!-- Стоимость -->
             <div class="card">
                 <div class="section-title">💰 Стоимость библиотеки</div>
                 <div id="price-content">
@@ -434,7 +290,15 @@
                 </div>
             </div>
 
-            <!-- Топ игр -->
+            <!-- ДРУЗЬЯ -->
+            <div class="card">
+                <div class="section-title">👥 Друзья</div>
+                <div id="friends-content">
+                    <div class="skeleton"></div>
+                    <div class="skeleton short"></div>
+                </div>
+            </div>
+
             <div class="card">
                 <div class="section-title">🎯 Топ-10 игр по времени</div>
                 <div id="top-games">
@@ -444,7 +308,6 @@
                 </div>
             </div>
 
-            <!-- Платины -->
             <div class="card">
                 <div class="section-title">💎 Платины (100%)</div>
                 <div id="plat-info" class="info-line"></div>
@@ -454,7 +317,6 @@
                 </div>
             </div>
 
-            <!-- Редкие -->
             <div class="card">
                 <div class="section-title">🔥 Топ-10 редких достижений</div>
                 <div id="rare-list">
@@ -467,10 +329,7 @@
 
     <script>
         const tg = window.Telegram?.WebApp;
-        if (tg) {
-            tg.ready();
-            tg.expand();
-        }
+        if (tg) { tg.ready(); tg.expand(); }
 
         const input = document.getElementById('steam-input');
         const loadBtn = document.getElementById('load-btn');
@@ -478,38 +337,21 @@
         const loadingEl = document.getElementById('loading');
         const resultEl = document.getElementById('result');
 
-        let currentSteamId = null;
-
-        function showError(msg) {
-            errorEl.textContent = msg;
-            errorEl.classList.remove('hidden');
-        }
-        function hideError() {
-            errorEl.classList.add('hidden');
-        }
+        function showError(msg) { errorEl.textContent = msg; errorEl.classList.remove('hidden'); }
+        function hideError() { errorEl.classList.add('hidden'); }
 
         function animateNumber(el, target, suffix = '') {
-            const start = 0;
             const duration = 800;
             const startTime = performance.now();
             const isFloat = target % 1 !== 0;
-
             function update(now) {
                 const elapsed = now - startTime;
                 const progress = Math.min(elapsed / duration, 1);
-                // ease-out
                 const eased = 1 - Math.pow(1 - progress, 3);
-                const current = start + (target - start) * eased;
-
-                if (isFloat) {
-                    el.textContent = current.toLocaleString('ru', {
-                        minimumFractionDigits: 1,
-                        maximumFractionDigits: 1
-                    }) + suffix;
-                } else {
-                    el.textContent = Math.round(current).toLocaleString('ru') + suffix;
-                }
-
+                const current = target * eased;
+                el.textContent = (isFloat
+                    ? current.toLocaleString('ru', {minimumFractionDigits: 1, maximumFractionDigits: 1})
+                    : Math.round(current).toLocaleString('ru')) + suffix;
                 if (progress < 1) requestAnimationFrame(update);
             }
             requestAnimationFrame(update);
@@ -522,8 +364,15 @@
                 body: JSON.stringify(body)
             });
             const data = await r.json();
-            if (!r.ok) throw new Error(data.error || data.detail || 'Ошибка сервера');
+            if (!r.ok) throw new Error(data.error || data.detail || 'Ошибка');
             return data;
+        }
+
+        function escapeHtml(s) {
+            return String(s).replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;',
+                '"': '&quot;', "'": '&#39;'
+            })[c]);
         }
 
         loadBtn.addEventListener('click', async () => {
@@ -535,18 +384,17 @@
             loadingEl.classList.remove('hidden');
             loadBtn.disabled = true;
 
-            // Сброс блоков
             document.getElementById('price-content').innerHTML = '<div class="skeleton"></div><div class="skeleton short"></div>';
-            document.getElementById('top-games').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
+            document.getElementById('friends-content').innerHTML = '<div class="skeleton"></div><div class="skeleton short"></div>';
+            document.getElementById('top-games').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
             document.getElementById('plats-list').innerHTML = '<div class="progress-bar"></div><div class="info-line">⏳ Сканирую все игры... 1–3 минуты</div>';
             document.getElementById('plat-info').textContent = '';
             document.getElementById('rare-list').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
             document.getElementById('stat-ach').textContent = '—';
 
             try {
-                // 1. Профиль
                 const profile = await callApi('/api/profile', { steam_id: raw });
-                currentSteamId = profile.steam_id;
+                const currentSteamId = profile.steam_id;
 
                 document.getElementById('avatar').src = profile.avatar;
                 document.getElementById('nickname').textContent = profile.nickname;
@@ -568,32 +416,105 @@
                 loadingEl.classList.add('hidden');
                 loadBtn.disabled = false;
 
-                // 2. Игры
+                // Игры
                 callApi('/api/games', { steam_id: currentSteamId }).then(g => {
                     animateNumber(document.getElementById('stat-games'), g.total);
                     animateNumber(document.getElementById('stat-hours'), Math.round(g.hours_total));
                     animateNumber(document.getElementById('stat-2weeks'), g.hours_2weeks, ' ч');
-
                     const c = document.getElementById('top-games');
                     c.innerHTML = '';
                     g.top.slice(0, 10).forEach((gg, i) => {
                         const row = document.createElement('div');
                         row.className = 'game-row';
                         row.style.animationDelay = (i * 0.03) + 's';
-                        row.innerHTML = `<span class="game-name">${gg.name}</span><span class="game-hours">${gg.hours} ч</span>`;
+                        row.innerHTML = `<span class="game-name">${escapeHtml(gg.name)}</span><span class="game-hours">${gg.hours} ч</span>`;
                         c.appendChild(row);
                     });
-                }).catch(e => {
-                    document.getElementById('top-games').innerHTML = '<div class="info-line">Ошибка загрузки</div>';
+                }).catch(() => {
+                    document.getElementById('top-games').innerHTML = '<div class="info-line">Ошибка</div>';
                 });
 
-                // 3. Достижения и платины
+                // Друзья
+                callApi('/api/friends', { steam_id: currentSteamId }).then(f => {
+                    const c = document.getElementById('friends-content');
+                    let html = `
+                        <div class="friend-categories">
+                            <div class="friend-cat playing">
+                                <div class="friend-cat-value">${f.in_game_count}</div>
+                                <div class="friend-cat-label">🎮 В игре</div>
+                            </div>
+                            <div class="friend-cat online">
+                                <div class="friend-cat-value">${f.online_count}</div>
+                                <div class="friend-cat-label">🟢 В сети</div>
+                            </div>
+                            <div class="friend-cat offline">
+                                <div class="friend-cat-value">${f.offline_count}</div>
+                                <div class="friend-cat-label">⚫ Не в сети</div>
+                            </div>
+                        </div>
+                        <div class="info-line" style="padding:0 0 10px">Всего друзей: ${f.total}</div>
+                    `;
+
+                    if (f.in_game.length > 0) {
+                        html += `<div class="friend-section-header playing">
+                            <span class="dot"></span>Сейчас играют (${f.in_game_count})
+                        </div>`;
+                        f.in_game.forEach(fr => {
+                            html += `<div class="friend-row">
+                                <div class="friend-name">
+                                    ${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}
+                                    ${escapeHtml(fr.name)}
+                                </div>
+                                <div class="friend-game" title="${escapeHtml(fr.game)}">🎮 ${escapeHtml(fr.game)}</div>
+                            </div>`;
+                        });
+                    }
+
+                    if (f.online.length > 0) {
+                        html += `<div class="friend-section-header online">
+                            <span class="dot"></span>В сети (${f.online_count})
+                        </div>`;
+                        f.online.slice(0, 30).forEach(fr => {
+                            html += `<div class="friend-row">
+                                <div class="friend-name">
+                                    ${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}
+                                    ${escapeHtml(fr.name)}
+                                </div>
+                            </div>`;
+                        });
+                        if (f.online_count > 30) {
+                            html += `<div class="info-line">...и ещё ${f.online_count - 30}</div>`;
+                        }
+                    }
+
+                    if (f.offline.length > 0) {
+                        html += `<div class="friend-section-header offline">
+                            <span class="dot"></span>Не в сети (${f.offline_count})
+                        </div>`;
+                        f.offline.slice(0, 20).forEach(fr => {
+                            html += `<div class="friend-row">
+                                <div class="friend-name">
+                                    ${fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : ''}
+                                    ${escapeHtml(fr.name)}
+                                </div>
+                            </div>`;
+                        });
+                        if (f.offline_count > 20) {
+                            html += `<div class="info-line">...и ещё ${f.offline_count - 20}</div>`;
+                        }
+                    }
+
+                    c.innerHTML = html;
+                }).catch(e => {
+                    document.getElementById('friends-content').innerHTML =
+                        '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
+                });
+
+                // Достижения
                 callApi('/api/achievements', { steam_id: currentSteamId }).then(a => {
                     animateNumber(document.getElementById('stat-ach'), a.total_achievements);
-
                     document.getElementById('plat-info').textContent =
                         `Проверено ${a.scanned_games} из ${a.total_games} игр • платин: ${a.platinums}`;
-
                     const list = document.getElementById('plats-list');
                     if (a.list.length === 0) {
                         list.innerHTML = '<div class="info-line">Платин не найдено</div>';
@@ -603,11 +524,10 @@
                             const row = document.createElement('div');
                             row.className = 'plat-row';
                             row.style.animationDelay = (i * 0.02) + 's';
-                            row.innerHTML = `<span class="plat-name">💎 ${p.name}</span><span class="plat-count">${p.achieved}/${p.total}</span>`;
+                            row.innerHTML = `<span class="plat-name">💎 ${escapeHtml(p.name)}</span><span class="plat-count">${p.achieved}/${p.total}</span>`;
                             list.appendChild(row);
                         });
                     }
-
                     const rare = document.getElementById('rare-list');
                     if (!a.rare || a.rare.length === 0) {
                         rare.innerHTML = '<div class="info-line">Нет данных</div>';
@@ -617,29 +537,26 @@
                             const row = document.createElement('div');
                             row.className = 'rare-row';
                             row.style.animationDelay = (i * 0.03) + 's';
-                            row.innerHTML = `${i+1}. ${r.name}<br><span class="rare-game">[${r.game}]</span><span class="rare-percent">${r.percent.toFixed(2)}%</span>`;
+                            row.innerHTML = `${i+1}. ${escapeHtml(r.name)}<br><span class="rare-game">[${escapeHtml(r.game)}]</span><span class="rare-percent">${r.percent.toFixed(2)}%</span>`;
                             rare.appendChild(row);
                         });
                     }
                 }).catch(e => {
-                    document.getElementById('plats-list').innerHTML = '<div class="info-line">Ошибка: ' + e.message + '</div>';
-                    document.getElementById('rare-list').innerHTML = '';
+                    document.getElementById('plats-list').innerHTML =
+                        '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
                 });
 
-                // 4. Стоимость
+                // Стоимость
                 callApi('/api/prices', { steam_id: currentSteamId }).then(p => {
-                    const c = document.getElementById('price-content');
-                    c.innerHTML = `
+                    document.getElementById('price-content').innerHTML = `
                         <div class="game-row">
                             <span class="game-name">💳 Стоимость в рублях</span>
                             <span class="game-hours">${Math.round(p.total_rub).toLocaleString('ru')} ₽</span>
                         </div>
-                        <div class="info-line">
-                            Проверено ${p.checked} игр • платных ${p.priced} • бесплатных ${p.free}
-                        </div>
+                        <div class="info-line">Проверено ${p.checked} игр • платных ${p.priced} • бесплатных ${p.free}</div>
                     `;
-                }).catch(e => {
-                    document.getElementById('price-content').innerHTML = '<div class="info-line">Ошибка загрузки цен</div>';
+                }).catch(() => {
+                    document.getElementById('price-content').innerHTML = '<div class="info-line">Ошибка цен</div>';
                 });
 
             } catch (e) {
@@ -649,9 +566,7 @@
             }
         });
 
-        input.addEventListener('keydown', e => {
-            if (e.key === 'Enter') loadBtn.click();
-        });
+        input.addEventListener('keydown', e => { if (e.key === 'Enter') loadBtn.click(); });
     </script>
 </body>
 </html>
