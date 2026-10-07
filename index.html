@@ -158,6 +158,18 @@
         }
         .plat-row:last-child { border-bottom: none; }
 
+        .rare-row {
+            padding: 8px 0;
+            border-bottom: 1px solid #2a2a4a;
+            font-size: 0.9em;
+        }
+        .rare-row:last-child { border-bottom: none; }
+        .rare-percent {
+            color: #e74c3c;
+            font-weight: bold;
+            font-size: 0.85em;
+        }
+
         .hidden { display: none !important; }
 
         .spinner {
@@ -181,6 +193,20 @@
             background: rgba(231, 76, 60, 0.1);
             border-radius: 10px;
             margin-top: 10px;
+        }
+
+        .info-line {
+            color: #a0a0b0;
+            text-align: center;
+            padding: 8px 0;
+            font-size: 0.85em;
+        }
+
+        .loading-inline {
+            color: #a0a0b0;
+            text-align: center;
+            padding: 15px;
+            font-size: 0.9em;
         }
     </style>
 </head>
@@ -217,20 +243,31 @@
                         <div class="stat-label">За 2 недели</div>
                     </div>
                     <div class="stat-item">
-                        <div class="stat-value" id="stat-plat">—</div>
-                        <div class="stat-label">Платин</div>
+                        <div class="stat-value" id="stat-ach">—</div>
+                        <div class="stat-label">Достижений</div>
                     </div>
                 </div>
             </div>
 
             <div class="card">
+                <div class="section-title">💰 Стоимость библиотеки</div>
+                <div id="price-content" class="loading-inline">⏳ Считаю цены...</div>
+            </div>
+
+            <div class="card">
                 <div class="section-title">🎯 Топ-10 игр по времени</div>
-                <div id="top-games"></div>
+                <div id="top-games" class="loading-inline">⏳ Загружаю...</div>
             </div>
 
             <div class="card">
                 <div class="section-title">💎 Платины (100%)</div>
-                <div id="plats-list"></div>
+                <div id="plat-info" class="info-line"></div>
+                <div id="plats-list" class="loading-inline">⏳ Сканирую все игры... Это займёт 1–3 минуты.</div>
+            </div>
+
+            <div class="card">
+                <div class="section-title">🔥 Топ-10 редких достижений</div>
+                <div id="rare-list" class="loading-inline">⏳ Ждём данные...</div>
             </div>
         </div>
     </div>
@@ -278,6 +315,14 @@
             loadingEl.classList.remove('hidden');
             loadBtn.disabled = true;
 
+            // Сброс блоков
+            document.getElementById('price-content').textContent = '⏳ Считаю цены...';
+            document.getElementById('top-games').textContent = '⏳ Загружаю...';
+            document.getElementById('plats-list').textContent = '⏳ Сканирую все игры... 1–3 минуты.';
+            document.getElementById('plat-info').textContent = '';
+            document.getElementById('rare-list').textContent = '⏳ Ждём данные...';
+            document.getElementById('stat-ach').textContent = '—';
+
             try {
                 // 1. Профиль
                 const profile = await callApi('/api/profile', { steam_id: raw });
@@ -299,50 +344,92 @@
                     vac.className = 'vac-badge clean';
                 }
 
-                // Показываем карточку сразу после профиля
                 resultEl.classList.remove('hidden');
                 loadingEl.classList.add('hidden');
                 loadBtn.disabled = false;
 
-                // 2. Игры (параллельно)
+                // 2. Игры
                 callApi('/api/games', { steam_id: currentSteamId }).then(g => {
                     document.getElementById('stat-games').textContent = g.total;
                     document.getElementById('stat-hours').textContent = Math.round(g.hours_total).toLocaleString('ru') + ' ч';
                     document.getElementById('stat-2weeks').textContent = g.hours_2weeks + ' ч';
 
-                    const container = document.getElementById('top-games');
-                    container.innerHTML = '';
+                    const c = document.getElementById('top-games');
+                    c.innerHTML = '';
+                    c.classList.remove('loading-inline');
                     g.top.slice(0, 10).forEach(gg => {
                         const row = document.createElement('div');
                         row.className = 'game-row';
-                        row.innerHTML = `
-                            <span class="game-name">${gg.name}</span>
-                            <span class="game-hours">${gg.hours} ч</span>
-                        `;
-                        container.appendChild(row);
-                    });
-                }).catch(e => { console.error('games:', e); });
-
-                // 3. Достижения (может занять 30-60 сек)
-                document.getElementById('plats-list').innerHTML = '<div style="color:#a0a0b0;text-align:center;padding:10px">⏳ Считаю платины, подождите...</div>';
-                callApi('/api/achievements', { steam_id: currentSteamId }).then(a => {
-                    document.getElementById('stat-plat').textContent = a.platinums;
-
-                    const list = document.getElementById('plats-list');
-                    if (a.list.length === 0) {
-                        list.innerHTML = '<div style="color:#a0a0b0;text-align:center;padding:10px">Платин не найдено</div>';
-                        return;
-                    }
-                    list.innerHTML = '';
-                    a.list.forEach(p => {
-                        const row = document.createElement('div');
-                        row.className = 'plat-row';
-                        row.innerHTML = `✅ ${p.name} — <b>${p.achieved}/${p.total}</b>`;
-                        list.appendChild(row);
+                        row.innerHTML = `<span class="game-name">${gg.name}</span><span class="game-hours">${gg.hours} ч</span>`;
+                        c.appendChild(row);
                     });
                 }).catch(e => {
-                    document.getElementById('plats-list').innerHTML =
-                        '<div style="color:#e74c3c;text-align:center;padding:10px">Ошибка загрузки платин</div>';
+                    document.getElementById('top-games').textContent = 'Ошибка загрузки игр';
+                });
+
+                // 3. Достижения и платины (долго — все игры)
+                callApi('/api/achievements', { steam_id: currentSteamId }).then(a => {
+                    document.getElementById('stat-ach').textContent = a.total_achievements;
+
+                    document.getElementById('plat-info').textContent =
+                        `Проверено ${a.scanned_games} из ${a.total_games} игр • найдено платин: ${a.platinums}`;
+
+                    const list = document.getElementById('plats-list');
+                    list.classList.remove('loading-inline');
+                    if (a.list.length === 0) {
+                        list.innerHTML = '<div class="info-line">Платин не найдено</div>';
+                    } else {
+                        list.innerHTML = '';
+                        a.list.forEach(p => {
+                            const row = document.createElement('div');
+                            row.className = 'plat-row';
+                            row.innerHTML = `✅ ${p.name} — <b>${p.achieved}/${p.total}</b> (${p.hours} ч)`;
+                            list.appendChild(row);
+                        });
+                    }
+
+                    // Редкие
+                    const rare = document.getElementById('rare-list');
+                    rare.classList.remove('loading-inline');
+                    if (!a.rare || a.rare.length === 0) {
+                        rare.innerHTML = '<div class="info-line">Нет данных</div>';
+                    } else {
+                        rare.innerHTML = '';
+                        a.rare.forEach((r, i) => {
+                            const row = document.createElement('div');
+                            row.className = 'rare-row';
+                            row.innerHTML = `${i+1}. [${r.game}] ${r.name} <span class="rare-percent">${r.percent.toFixed(2)}%</span>`;
+                            rare.appendChild(row);
+                        });
+                    }
+                }).catch(e => {
+                    document.getElementById('plats-list').textContent = 'Ошибка: ' + e.message;
+                    document.getElementById('rare-list').textContent = '';
+                });
+
+                // 4. Стоимость
+                callApi('/api/prices', { steam_id: currentSteamId }).then(p => {
+                    const c = document.getElementById('price-content');
+                    c.classList.remove('loading-inline');
+                    c.innerHTML = `
+                        <div class="game-row">
+                            <span class="game-name">💵 В тенге</span>
+                            <span class="game-hours">${Math.round(p.total_kzt).toLocaleString('ru')} ₸</span>
+                        </div>
+                        <div class="game-row">
+                            <span class="game-name">💳 В рублях</span>
+                            <span class="game-hours">${Math.round(p.total_rub).toLocaleString('ru')} ₽</span>
+                        </div>
+                        <div class="game-row">
+                            <span class="game-name">💱 Курс</span>
+                            <span class="game-hours">1 ₸ = ${p.rate.toFixed(3)} ₽</span>
+                        </div>
+                        <div class="info-line">
+                            Проверено ${p.checked} игр • платных ${p.priced} • бесплатных ${p.free}
+                        </div>
+                    `;
+                }).catch(e => {
+                    document.getElementById('price-content').textContent = 'Ошибка загрузки цен';
                 });
 
             } catch (e) {
@@ -352,7 +439,6 @@
             }
         });
 
-        // Enter — запустить
         input.addEventListener('keydown', e => {
             if (e.key === 'Enter') loadBtn.click();
         });
