@@ -1,4 +1,6 @@
 aiogram
+fastapi
+uvicorn[standard]
 requests
 matplotlib
 pillow
