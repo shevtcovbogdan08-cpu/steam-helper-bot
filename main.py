@@ -299,6 +299,22 @@ class SteamAPI:
         except Exception:
             return None
 
+    def get_steam_level_details(self, steamid):
+        """Возвращает уровень Steam, XP и сколько нужно до следующего уровня."""
+        url = f"{self.BASE}/IPlayerService/GetBadges/v1/"
+        try:
+            data = self._get(url, {"steamid": steamid})
+            resp = data.get("response", {})
+            return {
+                "player_level": resp.get("player_level", 0),
+                "player_xp": resp.get("player_xp", 0),
+                "xp_needed_to_level_up": resp.get("player_xp_needed_to_level_up", 0),
+                "xp_needed_current_level": resp.get("player_xp_needed_current_level", 0),
+            }
+        except Exception as e:
+            log.warning(f"Steam level error for {steamid}: {e}")
+            return None
+
     def get_game_price_rub(self, appid):
         cached = _price_cache.get(appid)
         if cached and time.time() - cached[2] < _PRICE_TTL:
@@ -817,14 +833,38 @@ async def api_goals(request: Request):
                 "unit": "из 7 (за 2 недели)",
                 "hint": "Играй в 7+ игр за 2 недели",
             })
-        xp = game_count * 10 + sum(g.get("playtime_forever", 0) for g in games) // 100
-        current_lvl = max(1, int((xp / 100) ** 0.5) + 1)
-        goals.append({
-            "icon": "🎖️", "title": f"Уровень {current_lvl + 1}",
-            "current": xp % 100, "target": 100,
-            "unit": "XP до след.",
-            "hint": "Играй чаще чтобы поднять уровень",
-        })
+
+        # 🎖️ Реальный уровень Steam
+        level_data = await asyncio.to_thread(api.get_steam_level_details, steam_id)
+        if level_data:
+            current_lvl = level_data["player_level"]
+            xp_current = level_data["player_xp"]
+            xp_current_floor = level_data["xp_needed_current_level"]
+            xp_next_ceiling = level_data["xp_needed_to_level_up"]
+
+            xp_in_level = xp_current - xp_current_floor
+            xp_needed = xp_next_ceiling - xp_current_floor
+            percent = round(xp_in_level / xp_needed * 100, 1) if xp_needed > 0 else 0
+            xp_left = xp_next_ceiling - xp_current
+
+            goals.append({
+                "icon": "🎖️",
+                "title": f"Уровень Steam: {current_lvl}",
+                "current": xp_in_level,
+                "target": xp_needed,
+                "unit": f"XP (осталось {xp_left})",
+                "hint": f"Прогресс: {percent}% • всего XP: {xp_current}",
+            })
+        else:
+            xp = game_count * 10 + sum(g.get("playtime_forever", 0) for g in games) // 100
+            current_lvl = max(1, int((xp / 100) ** 0.5) + 1)
+            goals.append({
+                "icon": "🎖️", "title": f"Уровень {current_lvl + 1}",
+                "current": xp % 100, "target": 100,
+                "unit": "XP до след.",
+                "hint": "Играй чаще чтобы поднять уровень",
+            })
+
         games_with_appid = [g for g in games if g.get("appid")]
         top_games = sorted(games_with_appid,
                             key=lambda g: g.get("playtime_forever", 0),
@@ -1042,6 +1082,7 @@ async def api_wishlist(request: Request):
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         if not steam_id:
             raise HTTPException(status_code=400, detail="steam_id обязателен")
+
         url = f"{api.BASE}/IWishlistService/GetWishlist/v1/"
         try:
             r = api._req("GET", url, {"steamid": steam_id})
@@ -1053,12 +1094,15 @@ async def api_wishlist(request: Request):
         except Exception as e:
             log.warning(f"Wishlist API error: {e}")
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
-                                  "hint": "Steam API недоступен, попробуйте позже"})
+                                  "hint": "Wishlist недоступен"})
+
         if not items_raw:
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist пуст или скрыт"})
+
         items_raw.sort(key=lambda x: x.get("priority", 999))
         top_items = items_raw[:20]
+
         def fetch_item_info(item):
             appid = item.get("appid")
             if not appid: return None
@@ -1086,6 +1130,7 @@ async def api_wishlist(request: Request):
             except Exception as e:
                 log.debug(f"wishlist error {appid}: {e}")
             return {"name": name, "price": 0.0, "is_free": False}
+
         results = []
         with ThreadPoolExecutor(max_workers=3) as ex:
             for res in ex.map(fetch_item_info, top_items):
