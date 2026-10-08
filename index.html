@@ -40,7 +40,6 @@
         }
         .container { max-width: 500px; margin: 0 auto; padding-bottom: 40px; }
 
-        /* 🎯 Прогресс-бар загрузки */
         .top-progress {
             position: fixed; top: 0; left: 0;
             width: 0; height: 3px;
@@ -238,7 +237,6 @@
         }
         .profile-price .pp-sub { color: var(--text-muted); font-size: 0.75em; margin-top: 4px; }
 
-        /* 📤 Кнопка поделиться */
         .share-btn {
             display: block; width: 100%; margin-top: 12px;
             padding: 12px; border-radius: 10px;
@@ -268,7 +266,6 @@
             white-space: nowrap; font-size: 0.88em;
         }
 
-        /* 🖼️ Обложки игр */
         .game-row.with-img { padding: 8px 0; }
         .game-row.with-img .game-name {
             display: flex; align-items: center;
@@ -292,7 +289,6 @@
         .rare-percent { color: var(--danger); font-weight: 700; float: right; font-size: 0.9em; }
         .rare-row { font-size: 0.88em; }
 
-        /* 📈 График */
         .chart-container {
             position: relative;
             height: 260px; width: 100%;
@@ -460,7 +456,6 @@
                     <div class="pp-sub" id="pp-sub"></div>
                 </div>
 
-                <!-- 🔔 Подписки -->
                 <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
                     <button class="secondary" id="watch-vac-btn" style="margin-top:0;font-size:13px;padding:10px">
                         🛡 VAC: выкл
@@ -471,7 +466,6 @@
                 </div>
                 <div id="watch-info" class="info-line" style="padding:6px 0 0"></div>
 
-                <!-- 📤 Поделиться -->
                 <button class="share-btn" id="share-btn">📤 Поделиться профилем</button>
             </div>
 
@@ -498,7 +492,6 @@
                 </div>
             </div>
 
-            <!-- 📈 График часов -->
             <div class="card">
                 <div class="section-title">📈 График по часам <span class="chevron">▼</span></div>
                 <div class="card-body">
@@ -509,7 +502,6 @@
                 </div>
             </div>
 
-            <!-- 🏆 Рейтинг друзей -->
             <div class="card">
                 <div class="section-title">🏆 Рейтинг друзей по часам <span class="chevron">▼</span></div>
                 <div class="card-body">
@@ -594,7 +586,6 @@
         const tg = window.Telegram?.WebApp;
         if (tg) { tg.ready(); tg.expand(); }
 
-        // 🎵 Звуки
         let audioCtx = null;
         function initAudio() {
             if (!audioCtx) {
@@ -785,7 +776,6 @@
             loadingEl.classList.remove('hidden');
             loadBtn.disabled = true;
 
-            // 🎯 Прогресс-бар
             const prog = document.getElementById('top-progress');
             prog.classList.remove('done');
             prog.style.width = '0%';
@@ -936,7 +926,7 @@
                     await subscribe(subVac, subAch);
                 };
 
-                // 📤 Кнопка поделиться
+                // 📤 Поделиться
                 const shareBtn = document.getElementById('share-btn');
                 if (shareBtn) {
                     shareBtn.onclick = () => {
@@ -996,7 +986,6 @@
                         c.appendChild(row);
                     });
 
-                    // 📈 График Chart.js
                     const canvas = document.getElementById('hours-chart');
                     if (canvas && window.Chart) {
                         if (window._hoursChart) window._hoursChart.destroy();
@@ -1034,7 +1023,7 @@
                     }
                 });
 
-                // 🏆 Рейтинг друзей
+                // Рейтинг друзей
                 callApi('/api/friends_top', { steam_id: currentSteamId }).then(r => {
                     const c = document.getElementById('friends-top-content');
                     if (!r.top || r.top.length === 0) {
@@ -1149,24 +1138,43 @@
                     document.getElementById('inventory-content').innerHTML = '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
                 });
 
-                // Wishlist
+                // 🌐 Wishlist (ИСПРАВЛЕНО)
                 callApi('/api/wishlist', { steam_id: currentSteamId }).then(w => {
                     const c = document.getElementById('wishlist-content');
+                    c.innerHTML = '';
+
                     if (!w.items || w.items.length === 0) {
-                        c.innerHTML = '<div class="info-line">Wishlist пуст или скрыт</div>';
+                        c.innerHTML = '<div class="info-line">' +
+                            (w.hint || 'Wishlist пуст или скрыт') + '</div>';
                         return;
                     }
-                    let h = `<div class="info-line">🌐 Всего: <b>${w.count}</b></div>
-                             <div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 Топ-${w.shown}: ${Math.round(w.total_rub).toLocaleString('ru')} ₽</div>`;
+
+                    let h = `<div class="info-line">🌐 Всего в Wishlist: <b>${w.count}</b> игр</div>`;
+                    if (w.total_rub > 0) {
+                        h += `<div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 Топ-${w.shown}: ${Math.round(w.total_rub).toLocaleString('ru')} ₽</div>`;
+                    }
+                    h += '<div style="margin-top:10px"></div>';
+
                     w.items.forEach((it, i) => {
+                        let priceText = '—';
+                        if (it.is_free) {
+                            priceText = '🆓 Бесплатно';
+                        } else if (it.price > 0) {
+                            priceText = Math.round(it.price).toLocaleString('ru') + ' ₽';
+                        }
+
                         h += `<div class="wl-row" style="animation-delay:${i*0.02}s">
                             <span class="wl-name">${escapeHtml(it.name)}</span>
-                            <span class="wl-price">${it.is_free ? '🆓 Бесплатно' : (it.price > 0 ? Math.round(it.price).toLocaleString('ru') + ' ₽' : '—')}</span>
+                            <span class="wl-price">${priceText}</span>
                         </div>`;
                     });
+
                     c.innerHTML = h;
-                }).catch(() => {
-                    document.getElementById('wishlist-content').innerHTML = '<div class="info-line">Wishlist скрыт</div>';
+                    hapticNotify('success');
+                }).catch(e => {
+                    console.error('Wishlist error:', e);
+                    document.getElementById('wishlist-content').innerHTML =
+                        '<div class="info-line">⚠️ Wishlist недоступен</div>';
                 });
 
                 // CS2 / Dota 2
@@ -1262,7 +1270,6 @@
                         });
                     }
 
-                    // 🎯 Цели достижений
                     const gc = document.getElementById('goals-content');
                     if (!a.goals || a.goals.length === 0) {
                         gc.innerHTML = '<div class="info-line">Нет близких к платине игр</div>';
