@@ -1,6 +1,7 @@
 """
-Steam Mini App + VAC-мониторинг + уведомления о достижениях.
-Без оптимизаций: все игры, 10/2 потоков, 3 попытки, обычные паузы.
+Steam Mini App — бот + веб-сервер + VAC-мониторинг.
+Все функции: профиль, игры, друзья, достижения, платины, инвентарь,
+wishlist, сравнение, wrapped, CS2/Dota, редкость, рейтинг друзей, подписки.
 """
 
 import asyncio
@@ -475,7 +476,9 @@ async def cmd_start(message: Message):
         "Нажми кнопку — открою приложение.\n\n"
         "🔔 Внутри можно подписаться на:\n"
         "• 🛡 VAC-мониторинг\n"
-        "• 🏆 Уведомления о достижениях",
+        "• 🏆 Уведомления о достижениях\n\n"
+        "📋 Команды:\n"
+        "/my_watch — твои подписки",
         reply_markup=keyboard,
     )
 
@@ -853,9 +856,51 @@ async def api_friends(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# 🏆 ТОП ДРУЗЕЙ ПО ЧАСАМ
+# ============================================================
+@app.post("/api/friends_top")
+async def api_friends_top(request: Request):
+    """Рейтинг друзей по общему времени игры."""
+    try:
+        data = await request.json()
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
+        friends = await asyncio.to_thread(api.get_friend_list, steam_id)
+
+        if not friends:
+            return JSONResponse({"top": []})
+
+        friend_ids = [f["steamid"] for f in friends[:20]]
+
+        def load_hours(fid):
+            try:
+                p = api.get_player_summary(fid)
+                g, c = api.get_owned_games(fid)
+                h = round(sum(x.get("playtime_forever", 0) for x in g) / 60, 1)
+                return {
+                    "steam_id": fid,
+                    "nickname": p.get("personaname", "—"),
+                    "avatar": p.get("avatar", ""),
+                    "hours": h,
+                    "games": c,
+                }
+            except Exception:
+                return None
+
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            results = list(ex.map(load_hours, friend_ids))
+
+        top = [r for r in results if r][:20]
+        top.sort(key=lambda x: x["hours"], reverse=True)
+
+        return JSONResponse({"top": top})
+    except Exception as e:
+        log.exception("api_friends_top")
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+
 @app.post("/api/achievements")
 async def api_achievements(request: Request):
-    """Сканирует ВСЕ игры пользователя (без лимита)."""
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
@@ -864,13 +909,13 @@ async def api_achievements(request: Request):
         if not games:
             return JSONResponse({"platinums": 0, "total_achievements": 0,
                                   "scanned_games": 0, "total_games": game_count,
-                                  "list": [], "rare": []})
+                                  "list": [], "rare": [], "goals": []})
 
         games_with_appid = [g for g in games if g.get("appid")]
         played = sorted(games_with_appid,
                          key=lambda g: g.get("playtime_forever", 0), reverse=True)
 
-        plats, rare_all = [], []
+        plats, rare_all, goals = [], [], []
         total_achievements = 0
 
         def process(g):
@@ -900,10 +945,20 @@ async def api_achievements(request: Request):
                                             "percent": p})
 
                     is_platinum = (total_ach > 0 and achieved == total_ach)
+                    # Цель: до платины осталось N
+                    goal = None
+                    if total_ach > 0 and 0 < achieved < total_ach and achieved >= total_ach * 0.7:
+                        goal = {
+                            "name": g.get("name", "—"),
+                            "left": total_ach - achieved,
+                            "total": total_ach,
+                            "achieved": achieved,
+                        }
+
                     return {"achieved": achieved, "total_ach": total_ach,
                              "is_platinum": is_platinum, "game_name": g.get("name", "—"),
                              "hours": round(g.get("playtime_forever", 0) / 60, 1),
-                             "rare": rare_local}
+                             "rare": rare_local, "goal": goal}
                 except Exception as e:
                     err = str(e).lower()
                     if "403" in err or "приватный" in err or "forbidden" in err:
@@ -923,16 +978,19 @@ async def api_achievements(request: Request):
                                    "achieved": result["achieved"],
                                    "total": result["total_ach"],
                                    "hours": result["hours"]})
+                if result["goal"]:
+                    goals.append(result["goal"])
                 rare_all.extend(result["rare"])
 
         plats.sort(key=lambda x: x["hours"], reverse=True)
+        goals.sort(key=lambda x: x["left"])
         rare_all.sort(key=lambda x: x["percent"])
 
         return JSONResponse({
             "platinums": len(plats),
             "total_achievements": total_achievements,
             "scanned_games": len(played), "total_games": game_count,
-            "list": plats[:50], "rare": rare_all[:10],
+            "list": plats[:50], "rare": rare_all[:10], "goals": goals[:10],
         })
     except Exception as e:
         log.exception("api_achievements")
@@ -941,7 +999,6 @@ async def api_achievements(request: Request):
 
 @app.post("/api/prices")
 async def api_prices(request: Request):
-    """ВСЕ игры + 2 потока + 3 попытки."""
     try:
         update_rates()
 
