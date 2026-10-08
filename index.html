@@ -105,6 +105,25 @@
             100% { background-position: 200% 0; }
         }
 
+        .load-timer {
+            position: fixed; top: 60px; left: 50%;
+            transform: translateX(-50%) translateY(-30px);
+            background: var(--card); backdrop-filter: blur(15px);
+            border: 1px solid var(--card-border);
+            border-radius: 14px; padding: 10px 20px;
+            z-index: 150;
+            box-shadow: 0 8px 30px rgba(0,0,0,0.4);
+            opacity: 0;
+            transition: all 0.3s ease;
+            font-size: 0.95em;
+            display: flex; align-items: center; gap: 12px;
+            font-weight: 600;
+        }
+        .load-timer.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+        .load-timer-icon { font-size: 1.3em; animation: spin 2s linear infinite; }
+        .load-timer-time { color: var(--accent); font-size: 1.2em; font-variant-numeric: tabular-nums; }
+        .load-timer-label { color: var(--text-dim); font-size: 0.85em; }
+
         .theme-toggle, .theme-picker {
             position: fixed; top: 12px;
             width: 42px; height: 42px; border-radius: 50%;
@@ -494,6 +513,11 @@
 </head>
 <body>
     <div class="top-progress" id="top-progress"></div>
+    <div class="load-timer" id="load-timer">
+        <span class="load-timer-icon">⏳</span>
+        <span class="load-timer-time" id="load-timer-time">0:00</span>
+        <span class="load-timer-label" id="load-timer-label">загрузка...</span>
+    </div>
     <div class="theme-picker" id="theme-picker" title="Сменить тему">🎨</div>
     <div class="theme-toggle" id="theme-toggle" title="Тёмная/светлая">🌙</div>
     <div class="back-btn" id="back-btn">← Назад</div>
@@ -722,7 +746,6 @@
         }
         document.querySelectorAll('button').forEach(attachRipple);
 
-        const THEMES = ['dark', 'light', 'cyberpunk', 'matrix', 'ocean', 'red'];
         const THEME_ICONS = { dark: '🌙', light: '☀️', cyberpunk: '🟣', matrix: '🟢', ocean: '🌊', red: '🔴' };
 
         function applyTheme(theme) {
@@ -919,6 +942,23 @@
                 prog.style.width = progVal + '%';
             }, 300);
 
+            const timerEl = document.getElementById('load-timer');
+            const timerTime = document.getElementById('load-timer-time');
+            const timerLabel = document.getElementById('load-timer-label');
+            let elapsed = 0;
+            timerEl.classList.add('show');
+            timerTime.textContent = '0:00';
+            timerLabel.textContent = 'загрузка...';
+            const timerInterval = setInterval(() => {
+                elapsed++;
+                const min = Math.floor(elapsed / 60);
+                const sec = elapsed % 60;
+                timerTime.textContent = `${min}:${sec.toString().padStart(2, '0')}`;
+                if (elapsed > 10) timerLabel.textContent = 'ещё чуть-чуть...';
+                if (elapsed > 30) timerLabel.textContent = 'Steam тормозит...';
+                if (elapsed > 60) timerLabel.textContent = 'почти готово...';
+            }, 1000);
+
             if (pushToStack && currentLoadedId && currentLoadedId !== raw) {
                 profileStack.push(currentLoadedId);
                 backBtn.classList.add('visible');
@@ -1000,8 +1040,16 @@
                 hapticNotify('success'); soundSuccess();
 
                 clearInterval(progInterval);
+                clearInterval(timerInterval);
                 prog.style.width = '100%';
-                setTimeout(() => prog.classList.add('done'), 400);
+                timerLabel.textContent = `готово за ${elapsed} сек`;
+                timerTime.textContent = '✅';
+                timerEl.style.borderColor = 'var(--success)';
+                setTimeout(() => {
+                    prog.classList.add('done');
+                    timerEl.classList.remove('show');
+                    timerEl.style.borderColor = '';
+                }, 2000);
 
                 const wVacBtn = document.getElementById('watch-vac-btn');
                 const wAchBtn = document.getElementById('watch-ach-btn');
@@ -1383,7 +1431,9 @@
                 showError(e.message);
                 hapticNotify('error'); soundError();
                 clearInterval(progInterval);
+                clearInterval(timerInterval);
                 prog.classList.add('done');
+                timerEl.classList.remove('show');
                 if (profileStack.length > 0) {
                     currentLoadedId = profileStack[profileStack.length - 1];
                 }
