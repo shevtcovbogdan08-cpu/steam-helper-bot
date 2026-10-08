@@ -1,7 +1,8 @@
 """
 Steam Mini App — бот + веб-сервер + VAC-мониторинг.
 Все функции: профиль, игры, друзья, достижения, платины, инвентарь,
-wishlist, сравнение, wrapped, CS2/Dota, редкость, рейтинг друзей, подписки.
+wishlist (исправлен), сравнение, wrapped, CS2/Dota, редкость,
+рейтинг друзей, подписки, график часов.
 """
 
 import asyncio
@@ -31,6 +32,7 @@ WEBAPP_URL = os.getenv("WEBAPP_URL", "")
 PORT = int(os.getenv("PORT", "3000"))
 MONITOR_INTERVAL = int(os.getenv("MONITOR_INTERVAL", "600"))
 REGIONS_ORDER = ["ru", "kz", "us"]
+REGION = "ru"
 DB_FILE = "steam_monitor.db"
 
 if not BOT_TOKEN:
@@ -421,17 +423,6 @@ class SteamAPI:
                 return 0.0
         except Exception:
             return 0.0
-
-    def get_wishlist(self, steamid):
-        try:
-            r = requests.get(
-                f"https://store.steampowered.com/wishlist/profiles/{steamid}/wishlistdata/",
-                params={"p": 0}, timeout=15, headers=get_random_headers())
-            if r.status_code != 200:
-                return {}
-            return r.json()
-        except Exception:
-            return {}
 
 
 api = SteamAPI(STEAM_API_KEY)
@@ -861,7 +852,6 @@ async def api_friends(request: Request):
 # ============================================================
 @app.post("/api/friends_top")
 async def api_friends_top(request: Request):
-    """Рейтинг друзей по общему времени игры."""
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
@@ -945,7 +935,6 @@ async def api_achievements(request: Request):
                                             "percent": p})
 
                     is_platinum = (total_ach > 0 and achieved == total_ach)
-                    # Цель: до платины осталось N
                     goal = None
                     if total_ach > 0 and 0 < achieved < total_ach and achieved >= total_ach * 0.7:
                         goal = {
@@ -1111,44 +1100,108 @@ async def api_inventory(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# 🌐 WISHLIST (ИСПРАВЛЕНО)
+# ============================================================
 @app.post("/api/wishlist")
 async def api_wishlist(request: Request):
+    """
+    Wishlist через официальный IWishlistService.
+    Steam закрыл публичный wishlistdata для серверных IP,
+    поэтому используем API с ключом.
+    """
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        wl = await asyncio.to_thread(api.get_wishlist, steam_id)
+        if not steam_id:
+            raise HTTPException(status_code=400, detail="steam_id обязателен")
 
-        if not wl:
-            return JSONResponse({"count": 0, "items": [], "total_rub": 0.0})
+        url = f"{api.BASE}/IWishlistService/GetWishlist/v1/"
+        try:
+            r = api._req("GET", url, {"steamid": steam_id})
+            if r.status_code != 200:
+                return JSONResponse({
+                    "count": 0, "items": [], "total_rub": 0.0,
+                    "hint": "Wishlist недоступен или скрыт в настройках Steam",
+                })
+            resp = r.json().get("response", {})
+            items_raw = resp.get("items", [])
+        except Exception as e:
+            log.warning(f"Wishlist API error: {e}")
+            return JSONResponse({
+                "count": 0, "items": [], "total_rub": 0.0,
+                "hint": "Steam API недоступен, попробуйте позже",
+            })
 
-        items_raw = []
-        for appid, info in list(wl.items())[:15]:
-            items_raw.append({"appid": appid,
-                               "name": info.get("name", f"App {appid}")})
+        if not items_raw:
+            return JSONResponse({
+                "count": 0, "items": [], "total_rub": 0.0,
+                "hint": "Wishlist пуст или скрыт",
+            })
 
-        def fetch_price(item):
+        items_raw.sort(key=lambda x: x.get("priority", 999))
+        top_items = items_raw[:20]
+
+        def fetch_item_info(item):
+            appid = item.get("appid")
+            if not appid:
+                return None
+            name = f"App {appid}"
             try:
-                price, is_free, _ = api.get_game_price_rub(item["appid"])
-                time.sleep(0.3)
-                return item["name"], price, is_free
-            except Exception:
-                return item["name"], 0.0, False
+                r = requests.get(
+                    f"{api.STORE}/appdetails",
+                    params={"appids": appid, "cc": REGION, "l": "russian"},
+                    timeout=8,
+                    headers=get_random_headers(),
+                )
+                if r.status_code == 200:
+                    d = r.json().get(str(appid), {})
+                    if d.get("success"):
+                        data_block = d.get("data", {})
+                        name = data_block.get("name", name)
+                        if data_block.get("is_free"):
+                            return {"name": name, "price": 0.0, "is_free": True}
+                        pi = data_block.get("price_overview")
+                        if pi:
+                            initial = pi.get("initial", 0) / 100.0
+                            currency = pi.get("currency", "")
+                            if currency == "RUB":
+                                return {"name": name, "price": initial, "is_free": False}
+                            elif currency == "USD":
+                                return {"name": name,
+                                        "price": initial * _rates_cache["usd_to_rub"],
+                                        "is_free": False}
+                            elif currency == "KZT":
+                                return {"name": name,
+                                        "price": initial * _rates_cache["kzt_to_rub"],
+                                        "is_free": False}
+                            elif currency == "EUR":
+                                return {"name": name,
+                                        "price": initial * _rates_cache["eur_to_rub"],
+                                        "is_free": False}
+                        return {"name": name, "price": 0.0, "is_free": False}
+            except Exception as e:
+                log.debug(f"wishlist appdetails error for {appid}: {e}")
+            return {"name": name, "price": 0.0, "is_free": False}
 
-        items = []
-        total_rub = 0.0
+        results = []
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            for res in ex.map(fetch_item_info, top_items):
+                if res:
+                    results.append(res)
+                time.sleep(0.1)
 
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            for name, price, is_free in ex.map(fetch_price, items_raw):
-                items.append({"name": name, "price": price, "is_free": is_free})
-                if price > 0:
-                    total_rub += price
-
-        items.sort(key=lambda x: x["price"], reverse=True)
+        total_rub = sum(x["price"] for x in results if x["price"] > 0)
+        results.sort(key=lambda x: x["price"], reverse=True)
 
         return JSONResponse({
-            "count": len(wl), "shown": len(items),
-            "items": items, "total_rub": round(total_rub, 2),
+            "count": len(items_raw),
+            "shown": len(results),
+            "items": results,
+            "total_rub": round(total_rub, 2),
         })
+    except HTTPException:
+        raise
     except Exception as e:
         log.exception("api_wishlist")
         return JSONResponse(status_code=500, content={"error": str(e)})
