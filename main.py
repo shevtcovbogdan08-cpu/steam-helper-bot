@@ -1,15 +1,17 @@
 """
-Steam Mini App — бот + веб-сервер.
-Функции: профиль, игры, друзья, достижения, платины, инвентарь CS2,
-wishlist, сравнение 3-5, Steam Wrapped, CS2/Dota статистика, редкость.
+Steam Mini App + VAC-мониторинг + уведомления о достижениях.
+Без оптимизаций: все игры, 10/2 потоков, 3 попытки, обычные паузы.
 """
 
 import asyncio
 import os
 import time
 import random
+import sqlite3
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import requests
 import uvicorn
@@ -17,7 +19,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from aiogram import Bot, Dispatcher
-from aiogram.filters import CommandStart
+from aiogram.filters import CommandStart, Command
 from aiogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from aiogram.client.default import DefaultBotProperties
 
@@ -26,8 +28,9 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 STEAM_API_KEY = os.getenv("STEAM_API_KEY", "")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "")
 PORT = int(os.getenv("PORT", "3000"))
-
+MONITOR_INTERVAL = int(os.getenv("MONITOR_INTERVAL", "600"))
 REGIONS_ORDER = ["ru", "kz", "us"]
+DB_FILE = "steam_monitor.db"
 
 if not BOT_TOKEN:
     raise ValueError("Не задана BOT_TOKEN")
@@ -40,12 +43,92 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 log = logging.getLogger("SteamMiniApp")
 
 
+# ============================================================
+# БД
+# ============================================================
+_db_lock = threading.Lock()
+
+
+def init_db():
+    with _db_lock:
+        conn = sqlite3.connect(DB_FILE)
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL,
+                steam_id TEXT NOT NULL,
+                nickname TEXT DEFAULT '',
+                watch_vac INTEGER DEFAULT 0,
+                watch_ach INTEGER DEFAULT 0,
+                last_vac_status INTEGER DEFAULT 0,
+                last_achievements INTEGER DEFAULT 0,
+                last_games_count INTEGER DEFAULT 0,
+                last_check INTEGER DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                UNIQUE(chat_id, steam_id)
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_steam_id ON subscriptions(steam_id)")
+        conn.commit()
+        conn.close()
+        log.info("БД инициализирована")
+
+
+def db_query(sql, params=(), fetch=False):
+    with _db_lock:
+        conn = sqlite3.connect(DB_FILE)
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        result = [dict(r) for r in cur.fetchall()] if fetch else cur.lastrowid
+        conn.commit()
+        conn.close()
+        return result
+
+
+def add_or_update_subscription(chat_id, steam_id, nickname, watch_vac=None, watch_ach=None):
+    existing = db_query("SELECT * FROM subscriptions WHERE chat_id=? AND steam_id=?",
+                        (chat_id, steam_id), fetch=True)
+    if existing:
+        sets, vals = ["nickname=?"], [nickname]
+        if watch_vac is not None:
+            sets.append("watch_vac=?"); vals.append(1 if watch_vac else 0)
+        if watch_ach is not None:
+            sets.append("watch_ach=?"); vals.append(1 if watch_ach else 0)
+        vals.extend([chat_id, steam_id])
+        db_query(f"UPDATE subscriptions SET {','.join(sets)} WHERE chat_id=? AND steam_id=?",
+                 tuple(vals))
+    else:
+        db_query("""INSERT INTO subscriptions
+                    (chat_id, steam_id, nickname, watch_vac, watch_ach, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)""",
+                 (chat_id, steam_id, nickname, 1 if watch_vac else 0,
+                  1 if watch_ach else 0, int(time.time())))
+
+
+def remove_subscription(chat_id, steam_id):
+    db_query("DELETE FROM subscriptions WHERE chat_id=? AND steam_id=?",
+             (chat_id, steam_id))
+
+
+def get_user_subscriptions(chat_id):
+    return db_query("SELECT * FROM subscriptions WHERE chat_id=?",
+                    (chat_id,), fetch=True)
+
+
+def get_all_subscriptions():
+    return db_query("SELECT * FROM subscriptions", fetch=True)
+
+
+# ============================================================
+# USER-AGENT
+# ============================================================
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:122.0) Gecko/20100101 Firefox/122.0",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Safari/605.1.15",
 ]
 
 
@@ -86,6 +169,9 @@ def update_rates():
         _rates_cache["ts"] = now
 
 
+# ============================================================
+# STEAM API
+# ============================================================
 class SteamAPI:
     BASE = "https://api.steampowered.com"
     STORE = "https://store.steampowered.com/api"
@@ -124,24 +210,24 @@ class SteamAPI:
         return r.json()
 
     def resolve_vanity(self, vanity):
-        url = f"{self.BASE}/ISteamUser/ResolveVanityURL/v1/"
-        data = self._get(url, {"vanityurl": vanity})
+        data = self._get(f"{self.BASE}/ISteamUser/ResolveVanityURL/v1/",
+                         {"vanityurl": vanity})
         resp = data.get("response", {})
         if resp.get("success") != 1:
             raise Exception("Пользователь не найден")
         return resp["steamid"]
 
     def get_player_summary(self, steamid):
-        url = f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/"
-        data = self._get(url, {"steamids": steamid})
+        data = self._get(f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/",
+                         {"steamids": steamid})
         players = data.get("response", {}).get("players", [])
         if not players:
             raise Exception("Пользователь не найден")
         return players[0]
 
     def get_player_bans(self, steamid):
-        url = f"{self.BASE}/ISteamUser/GetPlayerBans/v1/"
-        data = self._get(url, {"steamids": steamid})
+        data = self._get(f"{self.BASE}/ISteamUser/GetPlayerBans/v1/",
+                         {"steamids": steamid})
         players = data.get("players", [])
         return players[0] if players else {
             "VACBanned": False, "NumberOfVACBans": 0,
@@ -149,20 +235,18 @@ class SteamAPI:
         }
 
     def get_owned_games(self, steamid):
-        url = f"{self.BASE}/IPlayerService/GetOwnedGames/v1/"
-        params = {
+        data = self._get(f"{self.BASE}/IPlayerService/GetOwnedGames/v1/", {
             "steamid": steamid, "include_appinfo": 1,
             "include_played_free_games": 1, "include_free_sub": 1,
             "skip_unvetted_apps": "false", "format": "json",
-        }
-        data = self._get(url, params)
+        })
         resp = data.get("response", {})
         return resp.get("games", []), resp.get("game_count", 0)
 
     def get_friend_list(self, steamid):
-        url = f"{self.BASE}/ISteamUser/GetFriendList/v1/"
         try:
-            data = self._get(url, {"steamid": steamid, "relationship": "friend"})
+            data = self._get(f"{self.BASE}/ISteamUser/GetFriendList/v1/",
+                             {"steamid": steamid, "relationship": "friend"})
             return data.get("friendslist", {}).get("friends", [])
         except Exception:
             return []
@@ -173,9 +257,9 @@ class SteamAPI:
         result = []
         for i in range(0, len(steamids), 100):
             chunk = steamids[i:i + 100]
-            url = f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/"
             try:
-                data = self._get(url, {"steamids": ",".join(chunk)})
+                data = self._get(f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/",
+                                 {"steamids": ",".join(chunk)})
                 result.extend(data.get("response", {}).get("players", []))
             except Exception as e:
                 log.warning(f"Friend batch error: {e}")
@@ -183,32 +267,32 @@ class SteamAPI:
         return result
 
     def get_player_achievements(self, steamid, appid):
-        url = f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/"
         try:
-            data = self._get(url, {"steamid": steamid, "appid": appid, "l": "russian"})
+            data = self._get(f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/",
+                             {"steamid": steamid, "appid": appid, "l": "russian"})
             return data.get("playerstats", {}).get("achievements", [])
         except Exception:
             return []
 
     def get_global_achievement_percentages(self, appid):
-        url = f"{self.BASE}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/"
         try:
-            r = requests.get(url, params={"gameid": appid},
-                              timeout=15, headers=get_random_headers())
+            r = requests.get(
+                f"{self.BASE}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/",
+                params={"gameid": appid}, timeout=15,
+                headers=get_random_headers()
+            )
             r.raise_for_status()
             return r.json().get("achievementpercentages", {}).get("achievements", [])
         except Exception:
             return []
 
     def get_user_stats_for_game(self, steamid, appid):
-        """CS2 / Dota 2 статистика."""
-        url = f"{self.BASE}/ISteamUserStats/GetUserStatsForGame/v2/"
         try:
-            r = self._req("GET", url, {"steamid": steamid, "appid": appid})
+            r = self._req(f"{self.BASE}/ISteamUserStats/GetUserStatsForGame/v2/",
+                          {"steamid": steamid, "appid": appid})
             if r.status_code != 200:
                 return None
-            j = r.json()
-            ps = j.get("playerstats", {})
+            ps = r.json().get("playerstats", {})
             if not ps.get("stats"):
                 return None
             return {s.get("name"): s.get("value") for s in ps["stats"]}
@@ -221,16 +305,13 @@ class SteamAPI:
             return cached[0], cached[1], "cache"
 
         url = f"{self.STORE}/appdetails"
-
         for cc in REGIONS_ORDER:
             for _ in range(2):
                 try:
-                    r = requests.get(
-                        url,
-                        params={"appids": appid, "cc": cc, "l": "russian"},
-                        timeout=12,
-                        headers=get_random_headers(),
-                    )
+                    r = requests.get(url,
+                                     params={"appids": appid, "cc": cc, "l": "russian"},
+                                     timeout=12,
+                                     headers=get_random_headers())
                     if r.status_code != 200:
                         time.sleep(0.5)
                         continue
@@ -271,12 +352,9 @@ class SteamAPI:
         try:
             r = requests.get(
                 f"https://steamspy.com/api.php?request=appdetails&appid={appid}",
-                timeout=10,
-                headers=get_random_headers(),
-            )
+                timeout=10, headers=get_random_headers())
             if r.status_code == 200:
-                data = r.json()
-                price_cents = data.get("price", 0)
+                price_cents = r.json().get("price", 0)
                 if price_cents and int(price_cents) > 0:
                     price_rub = (int(price_cents) / 100.0) * _rates_cache["usd_to_rub"]
                     _price_cache[appid] = (price_rub, False, time.time())
@@ -288,10 +366,11 @@ class SteamAPI:
         return 0.0, False, None
 
     def get_inventory_items(self, steamid, appid=730, contextid=2):
-        url = f"{self.COMMUNITY}/inventory/{steamid}/{appid}/{contextid}"
         try:
-            r = requests.get(url, params={"l": "russian", "count": 500},
-                              timeout=20, headers=get_random_headers())
+            r = requests.get(
+                f"{self.COMMUNITY}/inventory/{steamid}/{appid}/{contextid}",
+                params={"l": "russian", "count": 500}, timeout=20,
+                headers=get_random_headers())
             if r.status_code != 200:
                 return []
             data = r.json()
@@ -304,7 +383,6 @@ class SteamAPI:
                 key = f"{d.get('classid')}_{d.get('instanceid')}"
                 desc_map[key] = {
                     "name": d.get("market_hash_name") or d.get("name", "Unknown"),
-                    "type": d.get("type", ""),
                     "icon": d.get("icon_url", ""),
                 }
             items = []
@@ -313,7 +391,6 @@ class SteamAPI:
                 info = desc_map.get(key, {})
                 items.append({
                     "name": info.get("name", "Unknown"),
-                    "type": info.get("type", ""),
                     "icon": info.get("icon", ""),
                     "amount": int(a.get("amount", 1)),
                 })
@@ -322,12 +399,11 @@ class SteamAPI:
             return []
 
     def get_market_price_rub(self, market_hash_name, appid=730, currency=5):
-        url = f"{self.COMMUNITY}/market/priceoverview/"
         try:
-            r = requests.get(url, params={
-                "appid": appid, "currency": currency,
-                "market_hash_name": market_hash_name,
-            }, timeout=15, headers=get_random_headers())
+            r = requests.get(f"{self.COMMUNITY}/market/priceoverview/",
+                             params={"appid": appid, "currency": currency,
+                                      "market_hash_name": market_hash_name},
+                             timeout=15, headers=get_random_headers())
             if r.status_code != 200:
                 return 0.0
             data = r.json()
@@ -346,9 +422,10 @@ class SteamAPI:
             return 0.0
 
     def get_wishlist(self, steamid):
-        url = f"https://store.steampowered.com/wishlist/profiles/{steamid}/wishlistdata/"
         try:
-            r = requests.get(url, params={"p": 0}, timeout=15, headers=get_random_headers())
+            r = requests.get(
+                f"https://store.steampowered.com/wishlist/profiles/{steamid}/wishlistdata/",
+                params={"p": 0}, timeout=15, headers=get_random_headers())
             if r.status_code != 200:
                 return {}
             return r.json()
@@ -372,12 +449,8 @@ def resolve_id(text: str) -> str:
 
 def _get_font_safe(size, bold=False):
     from PIL import ImageFont
-    candidates = [
-        "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
-        "arialbd.ttf" if bold else "arial.ttf",
-        "arial.ttf",
-    ]
-    for name in candidates:
+    for name in (["DejaVuSans-Bold.ttf"] if bold else ["DejaVuSans.ttf"]) + \
+                 (["arialbd.ttf"] if bold else ["arial.ttf"]) + ["arial.ttf"]:
         try:
             return ImageFont.truetype(name, size)
         except Exception:
@@ -399,9 +472,30 @@ async def cmd_start(message: Message):
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[button]])
     await message.answer(
         "👋 Привет! Я <b>Steam Stats</b>.\n\n"
-        "Нажми кнопку — открою приложение со статистикой Steam.",
+        "Нажми кнопку — открою приложение.\n\n"
+        "🔔 Внутри можно подписаться на:\n"
+        "• 🛡 VAC-мониторинг\n"
+        "• 🏆 Уведомления о достижениях",
         reply_markup=keyboard,
     )
+
+
+@dp.message(Command("my_watch"))
+async def cmd_my_watch(message: Message):
+    subs = get_user_subscriptions(message.chat.id)
+    if not subs:
+        await message.answer("📭 У тебя нет подписок.\n\n"
+                              "Открой мини-приложение → кнопки в профиле")
+        return
+    text = "🔔 <b>Твои подписки:</b>\n\n"
+    for s in subs:
+        marks = []
+        if s["watch_vac"]:
+            marks.append("🛡 VAC")
+        if s["watch_ach"]:
+            marks.append("🏆 Достижения")
+        text += f"• <b>{s['nickname']}</b>\n   {', '.join(marks)}\n\n"
+    await message.answer(text)
 
 
 async def start_bot():
@@ -410,11 +504,120 @@ async def start_bot():
 
 
 # ============================================================
+# ФОНОВЫЙ МОНИТОРИНГ
+# ============================================================
+async def monitor_subscriptions():
+    log.info(f"Мониторинг запущен, интервал {MONITOR_INTERVAL} сек")
+    while True:
+        try:
+            await asyncio.sleep(MONITOR_INTERVAL)
+            subs = await asyncio.to_thread(get_all_subscriptions)
+            if not subs:
+                continue
+
+            log.info(f"Проверяю {len(subs)} подписок...")
+
+            by_steam = {}
+            for s in subs:
+                by_steam.setdefault(s["steam_id"], []).append(s)
+
+            for steam_id, user_subs in by_steam.items():
+                try:
+                    bans = await asyncio.to_thread(api.get_player_bans, steam_id)
+                    vac_now = 1 if bans.get("VACBanned") else 0
+
+                    games, games_count = await asyncio.to_thread(
+                        api.get_owned_games, steam_id)
+                    games_count = games_count or 0
+
+                    need_ach = any(u["watch_ach"] for u in user_subs)
+                    ach_count = None
+                    if need_ach and games:
+                        top = sorted([g for g in games if g.get("appid")],
+                                     key=lambda g: g.get("playtime_forever", 0),
+                                     reverse=True)[:30]
+
+                        def count_ach(g):
+                            try:
+                                achs = api.get_player_achievements(steam_id, g["appid"])
+                                return sum(1 for a in achs
+                                            if a.get("achieved") in (1, True, "1"))
+                            except Exception:
+                                return 0
+
+                        with ThreadPoolExecutor(max_workers=10) as ex:
+                            ach_count = sum(ex.map(count_ach, top))
+
+                    for s in user_subs:
+                        if s["watch_vac"]:
+                            if vac_now == 1 and not s["last_vac_status"]:
+                                await bot.send_message(
+                                    s["chat_id"],
+                                    f"🚨 <b>VAC-БАН!</b>\n\n"
+                                    f"👤 {s['nickname']}\n"
+                                    f"🆔 <code>{steam_id}</code>\n\n"
+                                    f"⚠️ Появился VAC-бан ({bans.get('NumberOfVACBans', 0)} шт.)"
+                                )
+                                log.info(f"VAC alert → {s['chat_id']}")
+                            elif vac_now == 0 and s["last_vac_status"]:
+                                await bot.send_message(
+                                    s["chat_id"],
+                                    f"✅ <b>VAC снят</b>\n\n👤 {s['nickname']}")
+
+                        if s["watch_ach"] and ach_count is not None:
+                            if s["last_achievements"] and ach_count > s["last_achievements"]:
+                                diff = ach_count - s["last_achievements"]
+                                await bot.send_message(
+                                    s["chat_id"],
+                                    f"🏆 <b>Новые достижения!</b>\n\n"
+                                    f"👤 {s['nickname']}\n"
+                                    f"➕ +{diff} (всего: {ach_count})"
+                                )
+
+                        if s["last_games_count"] and games_count > s["last_games_count"]:
+                            diff = games_count - s["last_games_count"]
+                            await bot.send_message(
+                                s["chat_id"],
+                                f"🎮 <b>+{diff} игр в библиотеке</b>\n\n"
+                                f"👤 {s['nickname']}"
+                            )
+
+                        db_query(
+                            """UPDATE subscriptions
+                               SET last_vac_status=?, last_achievements=?,
+                                   last_games_count=?, last_check=?, nickname=?
+                               WHERE id=?""",
+                            (vac_now,
+                             ach_count if ach_count is not None else s["last_achievements"],
+                             games_count, int(time.time()),
+                             s["nickname"], s["id"])
+                        )
+                except Exception as e:
+                    log.warning(f"Monitor {steam_id}: {e}")
+        except Exception as e:
+            log.error(f"Monitor loop: {e}")
+            await asyncio.sleep(60)
+
+
+# ============================================================
 # FASTAPI
 # ============================================================
 app = FastAPI(title="Steam Mini App")
 app.add_middleware(CORSMiddleware, allow_origins=["*"],
                     allow_methods=["*"], allow_headers=["*"])
+
+
+def get_chat_id(init_data: str):
+    try:
+        from urllib.parse import parse_qs
+        import json as _json
+        params = parse_qs(init_data)
+        user_json = params.get("user", [None])[0]
+        if not user_json:
+            return None
+        return int(_json.loads(user_json).get("id"))
+    except Exception:
+        return None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -434,9 +637,109 @@ async def health():
         "usd_to_rub": round(_rates_cache["usd_to_rub"], 2),
         "kzt_to_rub": round(_rates_cache["kzt_to_rub"], 4),
         "price_cache_size": len(_price_cache),
+        "subscriptions": len(get_all_subscriptions()),
     }
 
 
+# ============================================================
+# ПОДПИСКИ
+# ============================================================
+@app.post("/api/subscribe")
+async def api_subscribe(request: Request):
+    try:
+        data = await request.json()
+        init_data = data.get("initData", "")
+        raw = (data.get("steam_id") or "").strip()
+        watch_vac = bool(data.get("watch_vac", False))
+        watch_ach = bool(data.get("watch_ach", False))
+
+        if not raw:
+            raise HTTPException(status_code=400, detail="steam_id обязателен")
+        chat_id = get_chat_id(init_data)
+        if not chat_id:
+            raise HTTPException(status_code=400, detail="Нет Telegram user")
+
+        steam_id = await asyncio.to_thread(resolve_id, raw)
+        profile = await asyncio.to_thread(api.get_player_summary, steam_id)
+        nickname = profile.get("personaname", "—")
+
+        bans = await asyncio.to_thread(api.get_player_bans, steam_id)
+        vac_now = 1 if bans.get("VACBanned") else 0
+
+        games, games_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        games_count = games_count or 0
+
+        ach_count = 0
+        if watch_ach and games:
+            top = sorted([g for g in games if g.get("appid")],
+                         key=lambda g: g.get("playtime_forever", 0),
+                         reverse=True)[:30]
+
+            def count_ach(g):
+                try:
+                    achs = api.get_player_achievements(steam_id, g["appid"])
+                    return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
+                except Exception:
+                    return 0
+
+            with ThreadPoolExecutor(max_workers=10) as ex:
+                ach_count = sum(ex.map(count_ach, top))
+
+        add_or_update_subscription(chat_id, steam_id, nickname, watch_vac, watch_ach)
+        db_query(
+            """UPDATE subscriptions
+               SET last_vac_status=?, last_achievements=?, last_games_count=?, last_check=?
+               WHERE chat_id=? AND steam_id=?""",
+            (vac_now, ach_count, games_count, int(time.time()), chat_id, steam_id)
+        )
+
+        return JSONResponse({
+            "status": "ok", "nickname": nickname,
+            "watch_vac": watch_vac, "watch_ach": watch_ach,
+            "current": {"vac": bool(vac_now), "achievements": ach_count, "games": games_count},
+        })
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.exception("api_subscribe")
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+
+@app.post("/api/unsubscribe")
+async def api_unsubscribe(request: Request):
+    try:
+        data = await request.json()
+        chat_id = get_chat_id(data.get("initData", ""))
+        raw = (data.get("steam_id") or "").strip()
+        if not chat_id:
+            raise HTTPException(status_code=400, detail="Нет chat_id")
+
+        steam_id = await asyncio.to_thread(resolve_id, raw)
+        remove_subscription(chat_id, steam_id)
+        return JSONResponse({"status": "ok"})
+    except HTTPException:
+        raise
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+
+@app.post("/api/my_subscriptions")
+async def api_my_subscriptions(request: Request):
+    try:
+        data = await request.json()
+        chat_id = get_chat_id(data.get("initData", ""))
+        if not chat_id:
+            raise HTTPException(status_code=400, detail="Нет chat_id")
+        return JSONResponse({"subscriptions": get_user_subscriptions(chat_id)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+
+# ============================================================
+# ПРОФИЛЬ
+# ============================================================
 @app.post("/api/profile")
 async def api_profile(request: Request):
     try:
@@ -449,6 +752,15 @@ async def api_profile(request: Request):
         profile = await asyncio.to_thread(api.get_player_summary, steam_id)
         bans = await asyncio.to_thread(api.get_player_bans, steam_id)
 
+        chat_id = get_chat_id(data.get("initData", ""))
+        sub_vac = sub_ach = False
+        if chat_id:
+            for s in get_user_subscriptions(chat_id):
+                if s["steam_id"] == steam_id:
+                    sub_vac = bool(s["watch_vac"])
+                    sub_ach = bool(s["watch_ach"])
+                    break
+
         return JSONResponse({
             "steam_id": steam_id,
             "nickname": profile.get("personaname", "—"),
@@ -459,6 +771,8 @@ async def api_profile(request: Request):
             "vac_banned": bans.get("VACBanned", False),
             "vac_count": bans.get("NumberOfVACBans", 0),
             "game_bans": bans.get("NumberOfGameBans", 0),
+            "watch_vac": sub_vac,
+            "watch_ach": sub_ach,
         })
     except HTTPException:
         raise
@@ -471,8 +785,7 @@ async def api_profile(request: Request):
 async def api_games(request: Request):
     try:
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
 
         if not games:
@@ -500,8 +813,7 @@ async def api_games(request: Request):
 async def api_friends(request: Request):
     try:
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         friends = await asyncio.to_thread(api.get_friend_list, steam_id)
 
         if not friends:
@@ -527,17 +839,13 @@ async def api_friends(request: Request):
             else:
                 offline.append(entry)
 
-        in_game.sort(key=lambda x: x["name"].lower())
-        online.sort(key=lambda x: x["name"].lower())
-        offline.sort(key=lambda x: x["name"].lower())
+        for lst in (in_game, online, offline):
+            lst.sort(key=lambda x: x["name"].lower())
 
         return JSONResponse({
             "total": len(friends), "loaded": len(profiles),
-            "in_game": in_game[:500],
-            "online": online[:500],
-            "offline": offline[:500],
-            "in_game_count": len(in_game),
-            "online_count": len(online),
+            "in_game": in_game[:500], "online": online[:500], "offline": offline[:500],
+            "in_game_count": len(in_game), "online_count": len(online),
             "offline_count": len(offline),
         })
     except Exception as e:
@@ -547,10 +855,10 @@ async def api_friends(request: Request):
 
 @app.post("/api/achievements")
 async def api_achievements(request: Request):
+    """Сканирует ВСЕ игры пользователя (без лимита)."""
     try:
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
 
         if not games:
@@ -564,7 +872,6 @@ async def api_achievements(request: Request):
 
         plats, rare_all = [], []
         total_achievements = 0
-        total = len(played)
 
         def process(g):
             appid = g["appid"]
@@ -624,7 +931,7 @@ async def api_achievements(request: Request):
         return JSONResponse({
             "platinums": len(plats),
             "total_achievements": total_achievements,
-            "scanned_games": total, "total_games": game_count,
+            "scanned_games": len(played), "total_games": game_count,
             "list": plats[:50], "rare": rare_all[:10],
         })
     except Exception as e:
@@ -634,12 +941,12 @@ async def api_achievements(request: Request):
 
 @app.post("/api/prices")
 async def api_prices(request: Request):
+    """ВСЕ игры + 2 потока + 3 попытки."""
     try:
         update_rates()
 
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         games, _ = await asyncio.to_thread(api.get_owned_games, steam_id)
         games_with_appid = [g for g in games if g.get("appid")]
         all_games = sorted(games_with_appid,
@@ -689,8 +996,7 @@ async def api_prices(request: Request):
 async def api_inventory(request: Request):
     try:
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         items = await asyncio.to_thread(api.get_inventory_items, steam_id, 730, 2)
 
         if not items:
@@ -752,8 +1058,7 @@ async def api_inventory(request: Request):
 async def api_wishlist(request: Request):
     try:
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         wl = await asyncio.to_thread(api.get_wishlist, steam_id)
 
         if not wl:
@@ -784,112 +1089,84 @@ async def api_wishlist(request: Request):
         items.sort(key=lambda x: x["price"], reverse=True)
 
         return JSONResponse({
-            "count": len(wl),
-            "shown": len(items),
-            "items": items,
-            "total_rub": round(total_rub, 2),
+            "count": len(wl), "shown": len(items),
+            "items": items, "total_rub": round(total_rub, 2),
         })
     except Exception as e:
         log.exception("api_wishlist")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# 📊 CS2 / DOTA 2 СТАТИСТИКА
-# ============================================================
 @app.post("/api/cs2_stats")
 async def api_cs2_stats(request: Request):
     try:
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
 
         games_meta = {
-            730: {
-                "name": "CS2",
-                "fields": [
-                    ("total_kills", "🔫 Убийств"),
-                    ("total_deaths", "💀 Смертей"),
-                    ("total_wins", "🏆 Побед"),
-                    ("total_matches_played", "🎮 Матчей"),
-                    ("total_damage_done", "💥 Урона"),
-                    ("total_headshot_kills", "🎯 Хедшотов"),
-                    ("total_rounds_played", "⏱️ Раундов"),
-                    ("total_bombs_planted", "💣 Бомб заложено"),
-                ],
-            },
-            570: {
-                "name": "Dota 2",
-                "fields": [
-                    ("victory", "🏆 Побед"),
-                    ("losses", "💀 Поражений"),
-                    ("kills", "🔫 Убийств"),
-                    ("deaths", "⚰️ Смертей"),
-                    ("assists", "🤝 Ассистов"),
-                    ("gold", "💰 Всего золота"),
-                    ("last_hits", "🎯 Добиваний"),
-                ],
-            },
+            730: {"name": "CS2", "fields": [
+                ("total_kills", "🔫 Убийств"), ("total_deaths", "💀 Смертей"),
+                ("total_wins", "🏆 Побед"), ("total_matches_played", "🎮 Матчей"),
+                ("total_damage_done", "💥 Урона"),
+                ("total_headshot_kills", "🎯 Хедшотов"),
+                ("total_rounds_played", "⏱️ Раундов"),
+                ("total_bombs_planted", "💣 Бомб заложено"),
+            ]},
+            570: {"name": "Dota 2", "fields": [
+                ("victory", "🏆 Побед"), ("losses", "💀 Поражений"),
+                ("kills", "🔫 Убийств"), ("deaths", "⚰️ Смертей"),
+                ("assists", "🤝 Ассистов"), ("gold", "💰 Золота"),
+                ("last_hits", "🎯 Добиваний"),
+            ]},
         }
 
         result = []
 
-        def load_stats(appid, meta):
+        def load(appid, meta):
             stats_map = api.get_user_stats_for_game(steam_id, appid)
-            if not stats_map:
-                return None
-            return {"name": meta["name"], "stats": stats_map}
+            return None if not stats_map else {"name": meta["name"], "stats": stats_map}
 
         with ThreadPoolExecutor(max_workers=2) as ex:
-            futures = {appid: ex.submit(load_stats, appid, meta)
+            futures = {appid: ex.submit(load, appid, meta)
                         for appid, meta in games_meta.items()}
             for appid, fut in futures.items():
                 res = fut.result()
                 if not res:
                     continue
                 meta = games_meta[appid]
-                fields = []
-                for key, label in meta["fields"]:
-                    if key in res["stats"]:
-                        fields.append({"label": label, "value": res["stats"][key]})
+                fields = [{"label": lbl, "value": res["stats"][k]}
+                          for k, lbl in meta["fields"] if k in res["stats"]]
                 if appid == 730:
                     k = res["stats"].get("total_kills", 0)
                     d = res["stats"].get("total_deaths", 1) or 1
                     hs = res["stats"].get("total_headshot_kills", 0)
                     fields.append({"label": "⚡ K/D", "value": round(k / d, 2)})
                     if k:
-                        fields.append({"label": "🎯 HS %", "value": f"{round(hs / k * 100, 1)}%"})
+                        fields.append({"label": "🎯 HS %",
+                                        "value": f"{round(hs / k * 100, 1)}%"})
                 result.append({"name": meta["name"], "fields": fields})
 
         return JSONResponse({"games": result})
     except Exception as e:
-        log.exception("api_cs2_stats")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# 🏅 РЕДКОСТЬ АККАУНТА
-# ============================================================
 @app.post("/api/rarity")
 async def api_rarity(request: Request):
     try:
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
 
         games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
         if not games:
-            return JSONResponse({
-                "score": 0, "percentile": 0, "rank": "Обычный",
-                "games": 0, "hours": 0, "achievements": 0, "platinums": 0,
-            })
+            return JSONResponse({"score": 0, "percentile": 0, "rank": "Обычный",
+                                  "games": 0, "hours": 0, "achievements": 0, "platinums": 0})
 
         total_hours = sum(g.get("playtime_forever", 0) for g in games) / 60
-
         played = sorted([g for g in games if g.get("appid")],
-                         key=lambda g: g.get("playtime_forever", 0), reverse=True)[:100]
-        total_ach = 0
-        plats = 0
+                         key=lambda g: g.get("playtime_forever", 0),
+                         reverse=True)[:100]
+        total_ach = plats = 0
 
         def process(g):
             try:
@@ -897,8 +1174,7 @@ async def api_rarity(request: Request):
                 if not achs:
                     return (0, 0)
                 achieved = sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                is_plat = (len(achs) > 0 and achieved == len(achs))
-                return (achieved, 1 if is_plat else 0)
+                return (achieved, 1 if (len(achs) > 0 and achieved == len(achs)) else 0)
             except Exception:
                 return (0, 0)
 
@@ -908,37 +1184,20 @@ async def api_rarity(request: Request):
                 plats += pl
 
         score = game_count + total_hours * 0.3 + total_ach * 0.5 + plats * 20
+        if score < 100: p, r = 10, "🐣 Новичок"
+        elif score < 500: p, r = 40, "🎮 Обычный"
+        elif score < 1500: p, r = 70, "🔥 Активный"
+        elif score < 5000: p, r = 90, "💪 Хардкор"
+        elif score < 15000: p, r = 98, "🏆 Профи"
+        else: p, r = 99.9, "👑 Легенда Steam"
 
-        if score < 100:
-            percentile, rank = 10, "🐣 Новичок"
-        elif score < 500:
-            percentile, rank = 40, "🎮 Обычный"
-        elif score < 1500:
-            percentile, rank = 70, "🔥 Активный"
-        elif score < 5000:
-            percentile, rank = 90, "💪 Хардкор"
-        elif score < 15000:
-            percentile, rank = 98, "🏆 Профи"
-        else:
-            percentile, rank = 99.9, "👑 Легенда Steam"
-
-        return JSONResponse({
-            "score": round(score, 1),
-            "percentile": percentile,
-            "rank": rank,
-            "games": game_count,
-            "hours": round(total_hours, 1),
-            "achievements": total_ach,
-            "platinums": plats,
-        })
+        return JSONResponse({"score": round(score, 1), "percentile": p, "rank": r,
+                              "games": game_count, "hours": round(total_hours, 1),
+                              "achievements": total_ach, "platinums": plats})
     except Exception as e:
-        log.exception("api_rarity")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# 🎬 STEAM WRAPPED PNG
-# ============================================================
 @app.post("/api/wrapped")
 async def api_wrapped(request: Request):
     from PIL import Image, ImageDraw
@@ -947,8 +1206,7 @@ async def api_wrapped(request: Request):
 
     try:
         data = await request.json()
-        raw = (data.get("steam_id") or "").strip()
-        steam_id = await asyncio.to_thread(resolve_id, raw)
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
 
         profile = await asyncio.to_thread(api.get_player_summary, steam_id)
         bans = await asyncio.to_thread(api.get_player_bans, steam_id)
@@ -960,13 +1218,11 @@ async def api_wrapped(request: Request):
         total_hours = sum(g.get("playtime_forever", 0) for g in games) / 60
         hours_2weeks = sum(g.get("playtime_2weeks", 0) for g in games) / 60
 
-        games_with_appid = [g for g in games if g.get("appid")]
-        top_games = sorted(games_with_appid,
+        top_games = sorted([g for g in games if g.get("appid")],
                             key=lambda g: g.get("playtime_forever", 0),
                             reverse=True)[:50]
 
-        platinums = 0
-        total_ach = 0
+        platinums = total_ach = 0
 
         def scan(g):
             try:
@@ -974,8 +1230,7 @@ async def api_wrapped(request: Request):
                 if not achs:
                     return (0, 0)
                 achieved = sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                is_plat = (len(achs) > 0 and achieved == len(achs))
-                return (achieved, 1 if is_plat else 0)
+                return (achieved, 1 if (len(achs) > 0 and achieved == len(achs)) else 0)
             except Exception:
                 return (0, 0)
 
@@ -990,10 +1245,8 @@ async def api_wrapped(request: Request):
 
         for y in range(H):
             t = y / H
-            r = int(15 + 20 * t)
-            g = int(15 + 5 * t)
-            b = int(30 + 35 * t)
-            draw.line([(0, y), (W, y)], fill=(r, g, b))
+            draw.line([(0, y), (W, y)],
+                       fill=(int(15 + 20 * t), int(15 + 5 * t), int(30 + 35 * t)))
 
         fb = _get_font_safe(80, True)
         fh1 = _get_font_safe(44, True)
@@ -1003,26 +1256,23 @@ async def api_wrapped(request: Request):
 
         draw.text((50, 50), "STEAM", fill="#e94560", font=fb)
         draw.text((50, 140), "WRAPPED", fill="#ffffff", font=fb)
-
-        nickname = profile.get("personaname", "—")[:30]
-        draw.text((50, 260), nickname, fill="#ffffff", font=fh1)
+        draw.text((50, 260), profile.get("personaname", "—")[:30],
+                  fill="#ffffff", font=fh1)
         draw.text((50, 320), f"SteamID: {steam_id}", fill="#a0a0b0", font=fsmall)
 
         vac_text = "⚠️ VAC-БАН: ЕСТЬ" if bans.get("VACBanned") else "✅ VAC: НЕТ"
         vac_color = "#e74c3c" if bans.get("VACBanned") else "#2ecc71"
         draw.text((50, 360), vac_text, fill=vac_color, font=fsmall)
-
         draw.line([(50, 420), (W - 50, 420)], fill="#2a2a4a", width=2)
 
         y = 460
-        stats_items = [
+        for label, value in [
             ("🎮 Игр в библиотеке", f"{game_count}"),
             ("🏆 Всего достижений", f"{total_ach}"),
             ("💎 Платин (100%)", f"{platinums}"),
             ("⏱️ Всего часов", f"{int(total_hours):,}"),
             ("🔥 За 2 недели", f"{int(hours_2weeks)} ч"),
-        ]
-        for label, value in stats_items:
+        ]:
             draw.text((50, y), label, fill="#a0a0b0", font=fbody)
             draw.text((W - 60 - len(value) * 18, y), value, fill="#e94560", font=fh2)
             y += 60
@@ -1030,7 +1280,6 @@ async def api_wrapped(request: Request):
         y += 20
         draw.line([(50, y), (W - 50, y)], fill="#2a2a4a", width=2)
         y += 40
-
         draw.text((50, y), "🎯 ТОП-5 ИГР", fill="#f39c12", font=fh2)
         y += 65
 
@@ -1049,10 +1298,8 @@ async def api_wrapped(request: Request):
         buf = _io.BytesIO()
         img.save(buf, format="PNG")
         buf.seek(0)
-
         return Response(content=buf.read(), media_type="image/png",
                         headers={"Content-Disposition": f"inline; filename=wrapped_{steam_id}.png"})
-
     except HTTPException:
         raise
     except Exception as e:
@@ -1060,18 +1307,14 @@ async def api_wrapped(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# ⚔️ СРАВНЕНИЕ 3-5 ПРОФИЛЕЙ
-# ============================================================
 @app.post("/api/compare_multi")
 async def api_compare_multi(request: Request):
     try:
         data = await request.json()
         ids_raw = data.get("steam_ids") or []
-        if not isinstance(ids_raw, list) or len(ids_raw) < 2:
+        if len(ids_raw) < 2:
             raise HTTPException(status_code=400, detail="Нужно минимум 2 SteamID")
-        if len(ids_raw) > 5:
-            ids_raw = ids_raw[:5]
+        ids_raw = ids_raw[:5]
 
         def load(raw):
             try:
@@ -1081,13 +1324,10 @@ async def api_compare_multi(request: Request):
                 g, c = api.get_owned_games(sid)
                 h = round(sum(x.get("playtime_forever", 0) for x in g) / 60, 1)
                 h2 = round(sum(x.get("playtime_2weeks", 0) for x in g) / 60, 1)
-                return {
-                    "steam_id": sid,
-                    "nickname": p.get("personaname", "—"),
-                    "avatar": p.get("avatarfull", ""),
-                    "games": c, "hours": h, "hours_2weeks": h2,
-                    "vac": b.get("VACBanned", False),
-                }
+                return {"steam_id": sid, "nickname": p.get("personaname", "—"),
+                         "avatar": p.get("avatarfull", ""), "games": c,
+                         "hours": h, "hours_2weeks": h2,
+                         "vac": b.get("VACBanned", False)}
             except Exception as e:
                 return {"error": str(e), "nickname": raw[:20], "games": 0, "hours": 0}
 
@@ -1095,18 +1335,15 @@ async def api_compare_multi(request: Request):
             profiles = list(ex.map(load, ids_raw))
 
         valid = [p for p in profiles if "error" not in p]
-        winner_games = max(valid, key=lambda p: p["games"]) if valid else None
-        winner_hours = max(valid, key=lambda p: p["hours"]) if valid else None
+        wg = max(valid, key=lambda p: p["games"]) if valid else None
+        wh = max(valid, key=lambda p: p["hours"]) if valid else None
 
-        return JSONResponse({
-            "profiles": profiles,
-            "winner_games": winner_games["nickname"] if winner_games else None,
-            "winner_hours": winner_hours["nickname"] if winner_hours else None,
-        })
+        return JSONResponse({"profiles": profiles,
+                              "winner_games": wg["nickname"] if wg else None,
+                              "winner_hours": wh["nickname"] if wh else None})
     except HTTPException:
         raise
     except Exception as e:
-        log.exception("api_compare_multi")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
@@ -1114,12 +1351,16 @@ async def api_compare_multi(request: Request):
 # ЗАПУСК
 # ============================================================
 async def main():
+    init_db()
     update_rates()
+
     config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="info")
     server = uvicorn.Server(config)
+
     log.info(f"Запуск на порту {PORT}")
     log.info(f"WebApp URL: {WEBAPP_URL}")
-    await asyncio.gather(server.serve(), start_bot())
+
+    await asyncio.gather(server.serve(), start_bot(), monitor_subscriptions())
 
 
 if __name__ == "__main__":
