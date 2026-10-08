@@ -597,6 +597,11 @@ async def serve_index():
         return HTMLResponse("<h1>index.html не найден</h1>", status_code=500)
 
 
+@app.get("/favicon.ico")
+async def favicon():
+    return Response(status_code=204)
+
+
 @app.get("/health")
 async def health():
     update_rates()
@@ -774,9 +779,6 @@ async def api_friends(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# 🏆 ТОП ДРУЗЕЙ
-# ============================================================
 @app.post("/api/friends_top")
 async def api_friends_top(request: Request):
     try:
@@ -805,9 +807,6 @@ async def api_friends_top(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# 🎯 ЦЕЛИ
-# ============================================================
 @app.post("/api/goals")
 async def api_goals(request: Request):
     try:
@@ -834,19 +833,16 @@ async def api_goals(request: Request):
                 "hint": "Играй в 7+ игр за 2 недели",
             })
 
-        # 🎖️ Реальный уровень Steam
         level_data = await asyncio.to_thread(api.get_steam_level_details, steam_id)
         if level_data:
             current_lvl = level_data["player_level"]
             xp_current = level_data["player_xp"]
             xp_current_floor = level_data["xp_needed_current_level"]
             xp_next_ceiling = level_data["xp_needed_to_level_up"]
-
             xp_in_level = xp_current - xp_current_floor
             xp_needed = xp_next_ceiling - xp_current_floor
             percent = round(xp_in_level / xp_needed * 100, 1) if xp_needed > 0 else 0
             xp_left = xp_next_ceiling - xp_current
-
             goals.append({
                 "icon": "🎖️",
                 "title": f"Уровень Steam: {current_lvl}",
@@ -903,9 +899,6 @@ async def api_goals(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# ДОСТИЖЕНИЯ
-# ============================================================
 @app.post("/api/achievements")
 async def api_achievements(request: Request):
     try:
@@ -977,9 +970,6 @@ async def api_achievements(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# ЦЕНЫ
-# ============================================================
 @app.post("/api/prices")
 async def api_prices(request: Request):
     try:
@@ -1021,9 +1011,6 @@ async def api_prices(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# ИНВЕНТАРЬ
-# ============================================================
 @app.post("/api/inventory")
 async def api_inventory(request: Request):
     try:
@@ -1073,7 +1060,7 @@ async def api_inventory(request: Request):
 
 
 # ============================================================
-# WISHLIST
+# WISHLIST (ИСПРАВЛЕНО)
 # ============================================================
 @app.post("/api/wishlist")
 async def api_wishlist(request: Request):
@@ -1089,19 +1076,39 @@ async def api_wishlist(request: Request):
             if r.status_code != 200:
                 return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                       "hint": "Wishlist недоступен или скрыт в настройках Steam"})
-            resp = r.json().get("response", {})
-            items_raw = resp.get("items", [])
+            json_data = r.json()
         except Exception as e:
             log.warning(f"Wishlist API error: {e}")
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist недоступен"})
 
+        # ✅ Защита от неожиданного формата
+        if not isinstance(json_data, dict):
+            return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
+                                  "hint": "Wishlist пуст или скрыт"})
+
+        resp = json_data.get("response", {})
+        if not isinstance(resp, dict):
+            return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
+                                  "hint": "Wishlist пуст или скрыт"})
+
+        items_raw = resp.get("items", [])
+        if not isinstance(items_raw, list):
+            items_raw = []
+
         if not items_raw:
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist пуст или скрыт"})
 
-        items_raw.sort(key=lambda x: x.get("priority", 999))
-        top_items = items_raw[:20]
+        # Сортировка по приоритету (0 = самый важный)
+        def get_priority(x):
+            if not isinstance(x, dict):
+                return 999
+            p = x.get("priority", 999)
+            return p if isinstance(p, int) else 999
+
+        items_raw.sort(key=get_priority)
+        top_items = [x for x in items_raw[:20] if isinstance(x, dict)]
 
         def fetch_item_info(item):
             appid = item.get("appid")
@@ -1149,9 +1156,6 @@ async def api_wishlist(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# CS2 / DOTA
-# ============================================================
 @app.post("/api/cs2_stats")
 async def api_cs2_stats(request: Request):
     try:
@@ -1195,9 +1199,6 @@ async def api_cs2_stats(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# РЕДКОСТЬ
-# ============================================================
 @app.post("/api/rarity")
 async def api_rarity(request: Request):
     try:
@@ -1236,9 +1237,6 @@ async def api_rarity(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# WRAPPED
-# ============================================================
 @app.post("/api/wrapped")
 async def api_wrapped(request: Request):
     from PIL import Image, ImageDraw
@@ -1319,9 +1317,6 @@ async def api_wrapped(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
-# ============================================================
-# СРАВНЕНИЕ 2-5
-# ============================================================
 @app.post("/api/compare_multi")
 async def api_compare_multi(request: Request):
     try:
