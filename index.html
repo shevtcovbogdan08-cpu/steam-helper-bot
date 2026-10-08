@@ -86,6 +86,7 @@
             border: 1px solid var(--input-border);
             background: var(--input-bg); color: var(--text);
             font-size: 16px; outline: none; transition: all 0.3s;
+            margin-bottom: 0;
         }
         input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(233,69,96,0.15); }
         input::placeholder { color: var(--text-muted); }
@@ -289,19 +290,20 @@
             max-width: 140px; text-align: right;
         }
         .friend-arrow { color: var(--text-muted); font-size: 1.1em; margin-left: 8px; flex-shrink: 0; }
-        .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+        .compare-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
         .compare-card {
             background: linear-gradient(135deg, var(--stat-bg1), var(--stat-bg2));
-            border-radius: 12px; padding: 14px; text-align: center;
+            border-radius: 12px; padding: 14px;
             border: 1px solid rgba(233,69,96,0.1);
+            display: flex; align-items: center; gap: 12px;
         }
         .compare-avatar {
             width: 56px; height: 56px; border-radius: 50%;
-            margin: 0 auto 8px; display: block;
+            display: block; flex-shrink: 0;
             border: 2px solid var(--accent); object-fit: cover;
             background: var(--skeleton1);
         }
-        .compare-name { font-size: 0.9em; font-weight: 700; margin-bottom: 6px; word-break: break-word; }
+        .compare-name { font-size: 0.95em; font-weight: 700; margin-bottom: 6px; word-break: break-word; }
         .compare-stat { font-size: 0.8em; color: var(--text-dim); margin: 2px 0; }
         .compare-stat b { color: var(--accent); font-size: 1.1em; }
         .compare-winner {
@@ -439,6 +441,29 @@
             </div>
 
             <div class="card">
+                <div class="section-title">📊 CS2 / Dota 2 статистика <span class="chevron">▼</span></div>
+                <div class="card-body">
+                    <div id="cs2-stats-content"><div class="skeleton"></div></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="section-title">🏅 Редкость аккаунта <span class="chevron">▼</span></div>
+                <div class="card-body">
+                    <div id="rarity-content"><div class="skeleton"></div></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="section-title">🎬 Steam Wrapped <span class="chevron">▼</span></div>
+                <div class="card-body">
+                    <div class="info-line">PNG-карточка с твоими итогами. Можно скинуть друзьям.</div>
+                    <button id="wrapped-btn" style="margin-top:10px">🎨 Сгенерировать карточку</button>
+                    <div id="wrapped-content" style="margin-top:14px"></div>
+                </div>
+            </div>
+
+            <div class="card">
                 <div class="section-title">💎 Платины <span class="chevron">▼</span></div>
                 <div class="card-body">
                     <div id="plat-info" class="info-line"></div>
@@ -455,9 +480,12 @@
         </div>
 
         <div class="card hidden" id="compare-card">
-            <div class="section-title">⚔️ Сравнение профилей <span class="chevron">▼</span></div>
+            <div class="section-title">⚔️ Сравнение профилей (2-5) <span class="chevron">▼</span></div>
             <div class="card-body">
-                <input type="text" id="compare-id2" placeholder="Второй SteamID" autocomplete="off">
+                <input type="text" id="compare-id2" placeholder="2-й SteamID" autocomplete="off">
+                <input type="text" id="compare-id3" placeholder="3-й SteamID (опционально)" autocomplete="off" style="margin-top:8px">
+                <input type="text" id="compare-id4" placeholder="4-й SteamID (опционально)" autocomplete="off" style="margin-top:8px">
+                <input type="text" id="compare-id5" placeholder="5-й SteamID (опционально)" autocomplete="off" style="margin-top:8px">
                 <button id="compare-btn">Сравнить</button>
                 <div id="compare-content" style="margin-top:14px"></div>
             </div>
@@ -648,6 +676,9 @@
             document.getElementById('top-games').innerHTML = '<div class="skeleton"></div>';
             document.getElementById('inventory-content').innerHTML = '<div class="skeleton"></div>';
             document.getElementById('wishlist-content').innerHTML = '<div class="skeleton"></div>';
+            document.getElementById('cs2-stats-content').innerHTML = '<div class="skeleton"></div>';
+            document.getElementById('rarity-content').innerHTML = '<div class="skeleton"></div>';
+            document.getElementById('wrapped-content').innerHTML = '';
             document.getElementById('plats-list').innerHTML = '<div class="progress-bar"></div><div class="info-line">⏳ Сканирую все игры... 1–3 минуты</div>';
             document.getElementById('plat-info').textContent = '';
             document.getElementById('rare-list').innerHTML = '<div class="skeleton"></div>';
@@ -708,6 +739,7 @@
                 loadBtn.disabled = false;
                 hapticNotify('success');
 
+                // Стоимость
                 callApi('/api/prices', { steam_id: currentSteamId }).then(p => {
                     const pp = document.getElementById('profile-price');
                     pp.classList.remove('hidden');
@@ -724,6 +756,7 @@
                     document.getElementById('pp-sub').textContent = 'Не удалось получить цены';
                 });
 
+                // Игры
                 callApi('/api/games', { steam_id: currentSteamId }).then(g => {
                     animateNumber(document.getElementById('stat-games'), g.total);
                     animateNumber(document.getElementById('stat-hours'), Math.round(g.hours_total));
@@ -739,6 +772,7 @@
                     });
                 });
 
+                // Друзья
                 callApi('/api/friends', { steam_id: currentSteamId }).then(f => {
                     const c = document.getElementById('friends-content');
                     c.innerHTML = `
@@ -799,6 +833,7 @@
                     document.getElementById('friend-search')?.addEventListener('input', e => renderFriends(e.target.value));
                 });
 
+                // Инвентарь
                 callApi('/api/inventory', { steam_id: currentSteamId }).then(inv => {
                     const c = document.getElementById('inventory-content');
                     if (!inv.top || inv.top.length === 0) {
@@ -820,6 +855,7 @@
                     document.getElementById('inventory-content').innerHTML = '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
                 });
 
+                // Wishlist
                 callApi('/api/wishlist', { steam_id: currentSteamId }).then(w => {
                     const c = document.getElementById('wishlist-content');
                     if (!w.items || w.items.length === 0) {
@@ -839,6 +875,83 @@
                     document.getElementById('wishlist-content').innerHTML = '<div class="info-line">Wishlist скрыт</div>';
                 });
 
+                // CS2 / Dota 2
+                callApi('/api/cs2_stats', { steam_id: currentSteamId }).then(s => {
+                    const c = document.getElementById('cs2-stats-content');
+                    if (!s.games || s.games.length === 0) {
+                        c.innerHTML = '<div class="info-line">Нет статистики CS2 / Dota 2 или профиль закрыт</div>';
+                        return;
+                    }
+                    c.innerHTML = '';
+                    s.games.forEach(game => {
+                        const block = document.createElement('div');
+                        block.style.marginBottom = '14px';
+                        let h = `<div style="font-weight:700;color:var(--warning);margin-bottom:8px">🎮 ${escapeHtml(game.name)}</div>`;
+                        game.fields.forEach(f => {
+                            const v = typeof f.value === 'number'
+                                ? f.value.toLocaleString('ru')
+                                : f.value;
+                            h += `<div class="game-row"><span class="game-name">${escapeHtml(f.label)}</span><span class="game-hours">${v}</span></div>`;
+                        });
+                        block.innerHTML = h;
+                        c.appendChild(block);
+                    });
+                }).catch(() => {
+                    document.getElementById('cs2-stats-content').innerHTML = '<div class="info-line">Ошибка загрузки CS2/Dota</div>';
+                });
+
+                // Редкость
+                callApi('/api/rarity', { steam_id: currentSteamId }).then(r => {
+                    const parts = r.rank.split(' ');
+                    const emoji = parts[0];
+                    const label = parts.slice(1).join(' ');
+                    document.getElementById('rarity-content').innerHTML = `
+                        <div style="text-align:center;padding:12px 0">
+                            <div style="font-size:3em;margin-bottom:8px">${emoji}</div>
+                            <div style="font-size:1.4em;font-weight:700;color:var(--warning)">${escapeHtml(label)}</div>
+                            <div class="info-line" style="margin-top:10px;font-size:1em">
+                                Топ <b style="color:var(--accent)">${r.percentile}%</b> аккаунтов Steam
+                            </div>
+                            <div style="margin-top:14px">
+                                <div class="game-row"><span class="game-name">🎮 Игр</span><span class="game-hours">${r.games}</span></div>
+                                <div class="game-row"><span class="game-name">⏱️ Часов</span><span class="game-hours">${Math.round(r.hours).toLocaleString('ru')}</span></div>
+                                <div class="game-row"><span class="game-name">🏆 Достижений</span><span class="game-hours">${r.achievements}</span></div>
+                                <div class="game-row"><span class="game-name">💎 Платин</span><span class="game-hours">${r.platinums}</span></div>
+                                <div class="game-row"><span class="game-name">⭐ Score</span><span class="game-hours">${r.score}</span></div>
+                            </div>
+                        </div>
+                    `;
+                }).catch(() => {
+                    document.getElementById('rarity-content').innerHTML = '<div class="info-line">Ошибка загрузки редкости</div>';
+                });
+
+                // Wrapped кнопка
+                const wBtn = document.getElementById('wrapped-btn');
+                wBtn.onclick = () => {
+                    haptic('medium');
+                    const c = document.getElementById('wrapped-content');
+                    c.innerHTML = '<div class="progress-bar"></div><div class="info-line">⏳ Генерирую карточку, 30–60 сек...</div>';
+                    wBtn.disabled = true;
+                    fetch('/api/wrapped', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ steam_id: currentSteamId })
+                    }).then(r => {
+                        if (!r.ok) throw new Error('Не удалось');
+                        return r.blob();
+                    }).then(blob => {
+                        const url = URL.createObjectURL(blob);
+                        c.innerHTML = `<img src="${url}" style="width:100%;border-radius:12px;margin-top:10px">
+                            <a href="${url}" download="wrapped_${currentSteamId}.png" style="display:block;text-align:center;margin-top:10px;color:var(--accent);text-decoration:none;font-weight:600">💾 Скачать PNG</a>`;
+                        hapticNotify('success');
+                        wBtn.disabled = false;
+                    }).catch(e => {
+                        c.innerHTML = '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
+                        wBtn.disabled = false;
+                    });
+                };
+
+                // Достижения
                 callApi('/api/achievements', { steam_id: currentSteamId }).then(a => {
                     animateNumber(document.getElementById('stat-ach'), a.total_achievements);
                     document.getElementById('plat-info').textContent =
@@ -905,47 +1018,52 @@
         });
 
         document.getElementById('compare-btn').addEventListener('click', async () => {
-            const id2 = document.getElementById('compare-id2').value.trim();
-            const id1 = window.currentSteamId;
-            if (!id1 || !id2) { showError('Введите второй SteamID'); return; }
+            const ids = [
+                window.currentSteamId,
+                document.getElementById('compare-id2').value.trim(),
+                document.getElementById('compare-id3').value.trim(),
+                document.getElementById('compare-id4').value.trim(),
+                document.getElementById('compare-id5').value.trim(),
+            ].filter(Boolean);
+
+            if (ids.length < 2) { showError('Введите минимум 2-й SteamID'); return; }
 
             haptic('medium');
             const c = document.getElementById('compare-content');
-            c.innerHTML = '<div class="progress-bar"></div><div class="info-line">⏳ Сравниваю...</div>';
+            c.innerHTML = '<div class="progress-bar"></div><div class="info-line">⏳ Сравниваю ' + ids.length + ' профилей...</div>';
 
             try {
-                const r = await callApi('/api/compare', { steam_id1: id1, steam_id2: id2 });
-                const p1 = r.profile1, p2 = r.profile2;
-
-                if (p1.error || p2.error) {
-                    c.innerHTML = '<div class="info-line">Ошибка: ' + escapeHtml(p1.error || p2.error) + '</div>';
+                const r = await callApi('/api/compare_multi', { steam_ids: ids });
+                const profiles = r.profiles || [];
+                if (profiles.length === 0) {
+                    c.innerHTML = '<div class="info-line">Нет данных</div>';
                     return;
                 }
 
-                const w1 = p1.games > p2.games;
-                const w2 = p2.games > p1.games;
+                let h = '<div class="compare-grid">';
+                profiles.forEach(p => {
+                    if (p.error) {
+                        h += `<div class="compare-card"><div class="compare-name">Ошибка: ${escapeHtml(p.nickname)}</div></div>`;
+                        return;
+                    }
+                    const isWinnerG = p.nickname === r.winner_games;
+                    const isWinnerH = p.nickname === r.winner_hours;
+                    const badges = [];
+                    if (isWinnerG) badges.push('🏆 по играм');
+                    if (isWinnerH) badges.push('⏱️ по часам');
 
-                c.innerHTML = `
-                    <div class="compare-grid">
-                        <div class="compare-card ${w1 ? 'compare-winner' : ''}">
-                            <img class="compare-avatar" src="${escapeHtml(p1.avatar)}" onerror="this.style.background='var(--skeleton1)'">
-                            <div class="compare-name">${escapeHtml(p1.nickname)}</div>
-                            <div class="compare-stat">🎮 Игр: <b>${p1.games}</b></div>
-                            <div class="compare-stat">⏱️ Часов: <b>${p1.hours}</b></div>
-                            <div class="compare-stat">📅 2 нед.: <b>${p1.hours_2weeks}</b> ч</div>
-                            <div class="compare-stat">${p1.vac ? '⚠️ VAC: ЕСТЬ' : '✅ VAC: Нет'}</div>
+                    h += `<div class="compare-card ${isWinnerG || isWinnerH ? 'compare-winner' : ''}">
+                        <img class="compare-avatar" src="${escapeHtml(p.avatar)}" onerror="this.style.background='var(--skeleton1)'">
+                        <div style="flex:1;min-width:0">
+                            <div class="compare-name">${escapeHtml(p.nickname)}</div>
+                            <div class="compare-stat">🎮 Игр: <b>${p.games}</b> • ⏱️ Часов: <b>${p.hours}</b></div>
+                            <div class="compare-stat">📅 2 нед.: <b>${p.hours_2weeks}</b> ч • ${p.vac ? '⚠️ VAC: ЕСТЬ' : '✅ VAC: Нет'}</div>
+                            ${badges.length ? `<div style="margin-top:6px;font-size:0.8em;color:var(--success);font-weight:700">${badges.join(' • ')}</div>` : ''}
                         </div>
-                        <div class="compare-card ${w2 ? 'compare-winner' : ''}">
-                            <img class="compare-avatar" src="${escapeHtml(p2.avatar)}" onerror="this.style.background='var(--skeleton1)'">
-                            <div class="compare-name">${escapeHtml(p2.nickname)}</div>
-                            <div class="compare-stat">🎮 Игр: <b>${p2.games}</b></div>
-                            <div class="compare-stat">⏱️ Часов: <b>${p2.hours}</b></div>
-                            <div class="compare-stat">📅 2 нед.: <b>${p2.hours_2weeks}</b> ч</div>
-                            <div class="compare-stat">${p2.vac ? '⚠️ VAC: ЕСТЬ' : '✅ VAC: Нет'}</div>
-                        </div>
-                    </div>
-                    <div class="vs-badge">🏆 ${w1 ? escapeHtml(p1.nickname) : w2 ? escapeHtml(p2.nickname) : 'Ничья'} по играм</div>
-                `;
+                    </div>`;
+                });
+                h += '</div>';
+                c.innerHTML = h;
                 hapticNotify('success');
             } catch (e) {
                 c.innerHTML = '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
