@@ -1,1592 +1,1742 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Steam Stats</title>
-    <link rel="icon" href="data:,">
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <style>
-        :root, [data-theme="dark"] {
-            --bg1: #0f0f1e; --bg2: #1a1a2e;
-            --card: rgba(22, 33, 62, 0.85);
-            --card-border: rgba(42, 42, 74, 0.6);
-            --input-bg: #0f3460; --input-border: #0f3460;
-            --stat-bg1: #0f3460; --stat-bg2: #0a2540;
-            --text: #ffffff; --text-dim: #a0a0b0; --text-muted: #6a6a8a;
-            --accent: #e94560; --accent2: #c73650;
-            --success: #2ecc71; --warning: #f39c12; --danger: #e74c3c;
-            --divider: rgba(42, 42, 74, 0.5);
-            --skeleton1: #1a2a4a; --skeleton2: #2a3a5a;
-        }
-        [data-theme="light"] {
-            --bg1: #f0f0f5; --bg2: #e8e8f0;
-            --card: rgba(255,255,255,0.9);
-            --card-border: rgba(200,200,220,0.8);
-            --input-bg: #ffffff; --input-border: #d0d0e0;
-            --stat-bg1: #ffffff; --stat-bg2: #f0f0f8;
-            --text: #1a1a2e; --text-dim: #505060; --text-muted: #808090;
-            --divider: rgba(200,200,220,0.6);
-            --skeleton1: #e0e0ec; --skeleton2: #d0d0e0;
-        }
-        [data-theme="cyberpunk"] {
-            --bg1: #0d0221; --bg2: #1a0b2e;
-            --card: rgba(45, 0, 82, 0.85);
-            --card-border: rgba(180, 0, 255, 0.4);
-            --input-bg: #240046; --input-border: #3c096c;
-            --stat-bg1: #3c096c; --stat-bg2: #240046;
-            --text: #f0e9ff; --text-dim: #b794f6; --text-muted: #7c5fb0;
-            --accent: #ff00ff; --accent2: #d400d4;
-            --success: #00ff9f; --warning: #ffcc00; --danger: #ff3860;
-            --divider: rgba(180, 0, 255, 0.2);
-            --skeleton1: #240046; --skeleton2: #3c096c;
-        }
-        [data-theme="matrix"] {
-            --bg1: #000d00; --bg2: #001a0a;
-            --card: rgba(0, 40, 0, 0.85);
-            --card-border: rgba(0, 255, 0, 0.3);
-            --input-bg: #003300; --input-border: #006600;
-            --stat-bg1: #004d00; --stat-bg2: #003300;
-            --text: #ccffcc; --text-dim: #66ff66; --text-muted: #339933;
-            --accent: #00ff00; --accent2: #00cc00;
-            --success: #00ff00; --warning: #ccff00; --danger: #ff3333;
-            --divider: rgba(0, 255, 0, 0.15);
-            --skeleton1: #003300; --skeleton2: #004d00;
-        }
-        [data-theme="ocean"] {
-            --bg1: #031a2e; --bg2: #0a2a4a;
-            --card: rgba(10, 50, 90, 0.85);
-            --card-border: rgba(0, 150, 255, 0.3);
-            --input-bg: #0d3b66; --input-border: #1a5490;
-            --stat-bg1: #0d3b66; --stat-bg2: #052b4a;
-            --text: #e0f0ff; --text-dim: #90b8d8; --text-muted: #5a7a99;
-            --accent: #00b4ff; --accent2: #0088cc;
-            --success: #00d4a0; --warning: #ffb800; --danger: #ff4466;
-            --divider: rgba(0, 150, 255, 0.2);
-            --skeleton1: #0d3b66; --skeleton2: #1a5490;
-        }
-        [data-theme="red"] {
-            --bg1: #1a0000; --bg2: #2d0505;
-            --card: rgba(60, 10, 10, 0.85);
-            --card-border: rgba(255, 50, 50, 0.3);
-            --input-bg: #4a0000; --input-border: #6b0000;
-            --stat-bg1: #6b0000; --stat-bg2: #4a0000;
-            --text: #ffdcdc; --text-dim: #ff9999; --text-muted: #b36666;
-            --accent: #ff2222; --accent2: #cc0000;
-            --success: #33cc33; --warning: #ffaa00; --danger: #ff5555;
-            --divider: rgba(255, 50, 50, 0.2);
-            --skeleton1: #4a0000; --skeleton2: #6b0000;
-        }
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0f0f1e">
+<title>Steam Stats</title>
+<link rel="icon" href="data:,">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+@layer reset, base, components;
 
-        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-        html { scroll-behavior: smooth; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(180deg, var(--bg1), var(--bg2));
-            background-attachment: fixed;
-            color: var(--text); padding: 16px; margin: 0; min-height: 100vh;
-            overflow-x: hidden; transition: background 0.6s ease, color 0.4s ease;
-        }
-        .container { max-width: 500px; margin: 0 auto; padding-bottom: 40px; }
+:root, [data-theme="dark"] {
+  --bg1:#0f0f1e; --bg2:#1a1a2e; --card:rgba(22,33,62,.85); --card-border:rgba(42,42,74,.6);
+  --input-bg:#0f3460; --input-border:#0f3460; --stat-bg1:#0f3460; --stat-bg2:#0a2540;
+  --text:#fff; --text-dim:#a0a0b0; --text-muted:#6a6a8a;
+  --accent:#e94560; --accent2:#c73650; --success:#2ecc71; --warning:#f39c12; --danger:#e74c3c;
+  --divider:rgba(42,42,74,.5); --skeleton1:#1a2a4a; --skeleton2:#2a3a5a;
+  --banner1:#1a1a3e; --banner2:#0f0f2e;
+}
+[data-theme="light"] {
+  --bg1:#f0f0f5; --bg2:#e8e8f0; --card:rgba(255,255,255,.9); --card-border:rgba(200,200,220,.8);
+  --input-bg:#fff; --input-border:#d0d0e0; --stat-bg1:#fff; --stat-bg2:#f0f0f8;
+  --text:#1a1a2e; --text-dim:#505060; --text-muted:#808090;
+  --divider:rgba(200,200,220,.6); --skeleton1:#e0e0ec; --skeleton2:#d0d0e0;
+  --banner1:#e8e8f5; --banner2:#d8d8e8;
+}
+[data-theme="cyberpunk"] {
+  --bg1:#0d0221; --bg2:#1a0b2e; --card:rgba(45,0,82,.85); --card-border:rgba(180,0,255,.4);
+  --input-bg:#240046; --input-border:#3c096c; --stat-bg1:#3c096c; --stat-bg2:#240046;
+  --text:#f0e9ff; --text-dim:#b794f6; --text-muted:#7c5fb0;
+  --accent:#ff00ff; --accent2:#d400d4; --success:#00ff9f; --warning:#ffcc00; --danger:#ff3860;
+  --divider:rgba(180,0,255,.2); --skeleton1:#240046; --skeleton2:#3c096c;
+  --banner1:#2d0055; --banner2:#1a0033;
+}
+[data-theme="matrix"] {
+  --bg1:#000d00; --bg2:#001a0a; --card:rgba(0,40,0,.85); --card-border:rgba(0,255,0,.3);
+  --input-bg:#003300; --input-border:#006600; --stat-bg1:#004d00; --stat-bg2:#003300;
+  --text:#ccffcc; --text-dim:#66ff66; --text-muted:#339933;
+  --accent:#00ff00; --accent2:#00cc00; --success:#00ff00; --warning:#ccff00; --danger:#ff3333;
+  --divider:rgba(0,255,0,.15); --skeleton1:#003300; --skeleton2:#004d00;
+  --banner1:#003300; --banner2:#001a00;
+}
+[data-theme="ocean"] {
+  --bg1:#031a2e; --bg2:#0a2a4a; --card:rgba(10,50,90,.85); --card-border:rgba(0,150,255,.3);
+  --input-bg:#0d3b66; --input-border:#1a5490; --stat-bg1:#0d3b66; --stat-bg2:#052b4a;
+  --text:#e0f0ff; --text-dim:#90b8d8; --text-muted:#5a7a99;
+  --accent:#00b4ff; --accent2:#0088cc; --success:#00d4a0; --warning:#ffb800; --danger:#ff4466;
+  --divider:rgba(0,150,255,.2); --skeleton1:#0d3b66; --skeleton2:#1a5490;
+  --banner1:#0a2a4a; --banner2:#031a2e;
+}
+[data-theme="red"] {
+  --bg1:#1a0000; --bg2:#2d0505; --card:rgba(60,10,10,.85); --card-border:rgba(255,50,50,.3);
+  --input-bg:#4a0000; --input-border:#6b0000; --stat-bg1:#6b0000; --stat-bg2:#4a0000;
+  --text:#ffdcdc; --text-dim:#ff9999; --text-muted:#b36666;
+  --accent:#ff2222; --accent2:#cc0000; --success:#33cc33; --warning:#ffaa00; --danger:#ff5555;
+  --divider:rgba(255,50,50,.2); --skeleton1:#4a0000; --skeleton2:#6b0000;
+  --banner1:#3d0505; --banner2:#1a0000;
+}
 
-        .top-progress {
-            position: fixed; top: 0; left: 0;
-            width: 0; height: 3px;
-            background: linear-gradient(90deg, var(--accent), var(--warning), var(--accent));
-            background-size: 200% 100%;
-            animation: progressGlow 1.5s linear infinite;
-            z-index: 200;
-            transition: width 0.3s ease, opacity 0.3s;
-            box-shadow: 0 0 10px var(--accent);
-        }
-        .top-progress.done { opacity: 0; }
-        @keyframes progressGlow {
-            0% { background-position: 0 0; }
-            100% { background-position: 200% 0; }
-        }
+@layer reset { *,*::before,*::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; } }
 
-        .load-timer {
-            position: fixed; top: 60px; left: 50%;
-            transform: translateX(-50%) translateY(-30px);
-            background: var(--card); backdrop-filter: blur(15px);
-            border: 1px solid var(--card-border);
-            border-radius: 14px; padding: 10px 20px;
-            z-index: 150;
-            box-shadow: 0 8px 30px rgba(0,0,0,0.4);
-            opacity: 0;
-            transition: all 0.3s ease;
-            font-size: 0.95em;
-            display: flex; align-items: center; gap: 12px;
-            font-weight: 600;
-        }
-        .load-timer.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-        .load-timer-icon { font-size: 1.3em; animation: spin 2s linear infinite; }
-        .load-timer-time { color: var(--accent); font-size: 1.2em; font-variant-numeric: tabular-nums; }
-        .load-timer-label { color: var(--text-dim); font-size: 0.85em; }
+@layer base {
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: linear-gradient(180deg,var(--bg1),var(--bg2)); background-attachment: fixed;
+    color: var(--text); padding: 16px; margin: 0; min-height: 100vh;
+    overflow-x: hidden; overflow-anchor: none;
+    transition: background .5s, color .3s;
+    overscroll-behavior-y: contain;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: inherit; }
+  .hidden { display: none !important; }
+}
 
-        .theme-toggle, .theme-picker {
-            position: fixed; top: 12px;
-            width: 42px; height: 42px; border-radius: 50%;
-            background: var(--card); backdrop-filter: blur(10px);
-            border: 1px solid var(--card-border);
-            display: flex; align-items: center; justify-content: center;
-            cursor: pointer; z-index: 100; font-size: 18px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-            transition: transform 0.3s, background 0.3s;
-        }
-        .theme-toggle { right: 12px; }
-        .theme-picker { right: 62px; }
-        .theme-toggle:active, .theme-picker:active { transform: scale(0.9); }
+@layer components {
+  .container { max-width:500px; margin:0 auto; padding-bottom:120px; }
+  body.compact-mode .card { padding:10px; margin-bottom:8px; }
+  body.compact-mode .game-row, body.compact-mode .friend-row { padding:5px 0; font-size:.85em; }
 
-        .theme-menu {
-            position: fixed; top: 62px; right: 12px;
-            background: var(--card); backdrop-filter: blur(15px);
-            border: 1px solid var(--card-border);
-            border-radius: 14px; padding: 8px;
-            display: none; z-index: 101;
-            box-shadow: 0 8px 30px rgba(0,0,0,0.4);
-            animation: fadeInDown 0.3s ease-out;
-        }
-        .theme-menu.open { display: block; }
-        .theme-menu-item {
-            display: flex; align-items: center; gap: 10px;
-            padding: 10px 14px; border-radius: 8px;
-            cursor: pointer; font-size: 14px; color: var(--text);
-            transition: background 0.2s, transform 0.15s;
-        }
-        .theme-menu-item:active { transform: scale(0.97); }
-        .theme-menu-item:hover { background: rgba(255,255,255,0.05); }
-        .theme-menu-item.active { background: var(--accent); color: white; }
-        .theme-swatch {
-            width: 20px; height: 20px; border-radius: 6px;
-            flex-shrink: 0; border: 1px solid rgba(255,255,255,0.2);
-        }
+  .top-progress {
+    position:fixed; top:0; left:0; width:0; height:3px;
+    background:linear-gradient(90deg,var(--accent),var(--warning),var(--accent));
+    background-size:200% 100%; animation:progressGlow 1.5s linear infinite;
+    z-index:200; transition:width .3s, opacity .3s; box-shadow:0 0 10px var(--accent);
+  }
+  .top-progress.done { opacity:0; }
+  @keyframes progressGlow { 0%{background-position:0 0} 100%{background-position:200% 0} }
+  @keyframes pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.03)} }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @keyframes fadeIn { from{opacity:0} to{opacity:1} }
+  @keyframes fadeInUp { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} }
+  @keyframes fadeInDown { from{opacity:0;transform:translateY(-20px)} to{opacity:1;transform:translateY(0)} }
+  @keyframes slideUp { to { opacity:1; transform:translateY(0); } }
+  @keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
+  @keyframes morphOut { to { opacity:0; transform:scale(.98); } }
+  @keyframes morphIn { from{opacity:0;transform:scale(1.01)} to{opacity:1;transform:scale(1)} }
+  @keyframes cursorBlink { 0%,100%{opacity:1} 50%{opacity:0} }
+  @keyframes progress { 0%{left:-30%} 100%{left:100%} }
 
-        .back-btn {
-            position: fixed; top: 12px; left: 12px;
-            height: 42px; padding: 0 16px; border-radius: 21px;
-            background: var(--card); backdrop-filter: blur(10px);
-            border: 1px solid var(--card-border);
-            display: none; align-items: center; gap: 6px;
-            cursor: pointer; z-index: 100;
-            font-size: 14px; font-weight: 600; color: var(--text);
-            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-        }
-        .back-btn.visible { display: flex; }
+  .morph-out { animation:morphOut .35s ease-out forwards; }
+  .morph-in { animation:morphIn .35s ease-out; }
+  .typewriter-cursor { display:inline-block; width:2px; height:1em; background:var(--accent); vertical-align:middle; animation:cursorBlink .8s step-end infinite; }
 
-        .pull-indicator {
-            position: fixed; top: 8px; left: 50%;
-            transform: translateX(-50%) translateY(-60px);
-            background: var(--card); border: 1px solid var(--card-border);
-            border-radius: 20px; padding: 8px 16px;
-            font-size: 0.85em; color: var(--text-dim);
-            transition: transform 0.3s; z-index: 90; pointer-events: none;
-        }
-        .pull-indicator.active { transform: translateX(-50%) translateY(0); }
+  .load-timer {
+    position:fixed; top:60px; left:50%; transform:translateX(-50%) translateY(-30px);
+    background:var(--card); backdrop-filter:blur(15px); border:1px solid var(--card-border);
+    border-radius:14px; padding:12px 16px; z-index:150; box-shadow:0 8px 30px rgba(0,0,0,.4);
+    opacity:0; transition:all .3s; font-size:.9em; font-weight:600;
+    display:flex; flex-direction:column; gap:10px; min-width:260px;
+  }
+  .load-timer.show { opacity:1; transform:translateX(-50%) translateY(0); }
+  .load-timer-row { display:flex; align-items:center; gap:12px; justify-content:space-between; }
+  .load-timer-icon { font-size:1.2em; animation:spin 2s linear infinite; }
+  .load-timer-time { color:var(--accent); font-size:1.1em; font-variant-numeric:tabular-nums; }
+  .load-steps { display:flex; gap:4px; align-items:center; font-size:.7em; color:var(--text-muted); }
+  .load-step { padding:3px 8px; border-radius:10px; background:var(--input-bg); color:var(--text-muted); transition:all .3s; white-space:nowrap; }
+  .load-step.active { background:var(--accent); color:#fff; animation:pulse 1.2s infinite; }
+  .load-step.done { background:var(--success); color:#fff; }
+  .load-step-arrow { color:var(--text-muted); font-size:.8em; }
 
-        .header { text-align: center; margin: 10px 0 25px; animation: fadeInDown 0.6s; }
-        .header h1 {
-            color: var(--accent); font-size: 2em; margin: 0;
-            text-shadow: 0 0 20px var(--accent);
-        }
-        .header p { color: var(--text-muted); font-size: 0.85em; margin: 6px 0 0; }
+  .theme-toggle, .theme-picker, .settings-btn {
+    position:fixed; top:12px; width:44px; height:44px; border-radius:50%;
+    background:var(--card); backdrop-filter:blur(10px); border:1px solid var(--card-border);
+    display:flex; align-items:center; justify-content:center; cursor:pointer;
+    z-index:120; font-size:18px; box-shadow:0 4px 12px rgba(0,0,0,.25);
+    user-select:none; touch-action:manipulation;
+  }
+  .theme-toggle { right:12px; }
+  .theme-picker { right:64px; }
+  .settings-btn { right:116px; }
+  .theme-toggle:active, .theme-picker:active, .settings-btn:active { transform:scale(.9); }
 
-        .search-box {
-            background: var(--card); backdrop-filter: blur(10px);
-            border-radius: 16px; padding: 16px; margin-bottom: 16px;
-            border: 1px solid var(--card-border);
-            animation: fadeInUp 0.6s;
-        }
-        input[type=text], input.friend-search {
-            width: 100%; padding: 14px 16px; border-radius: 12px;
-            border: 1px solid var(--input-border);
-            background: var(--input-bg); color: var(--text);
-            font-size: 16px; outline: none; transition: all 0.3s ease;
-        }
-        input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(233,69,96,0.15); }
-        input::placeholder { color: var(--text-muted); }
+  .theme-menu {
+    position:fixed; top:64px; right:12px; background:var(--card); backdrop-filter:blur(15px);
+    border:1px solid var(--card-border); border-radius:14px; padding:8px;
+    display:none; z-index:130; box-shadow:0 8px 30px rgba(0,0,0,.4);
+  }
+  .theme-menu.open { display:block; }
+  .theme-menu-item { display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; cursor:pointer; font-size:14px; color:var(--text); }
+  .theme-menu-item.active { background:var(--accent); color:#fff; }
+  .theme-swatch { width:20px; height:20px; border-radius:6px; flex-shrink:0; border:1px solid rgba(255,255,255,.2); }
 
-        button {
-            width: 100%; padding: 14px; margin-top: 10px; border-radius: 12px;
-            border: none;
-            background: linear-gradient(135deg, var(--accent), var(--accent2));
-            color: white; font-size: 16px; font-weight: 600;
-            cursor: pointer;
-            transition: transform 0.15s ease, box-shadow 0.3s;
-            box-shadow: 0 4px 15px rgba(233,69,96,0.3);
-            position: relative; overflow: hidden;
-        }
-        button:active { transform: scale(0.97); }
-        button:disabled { background: #555; box-shadow: none; cursor: not-allowed; }
-        button.secondary {
-            background: var(--input-bg); color: var(--text);
-            box-shadow: none; font-size: 14px; padding: 10px; margin-top: 6px;
-        }
+  .modal-overlay {
+    position:fixed; inset:0; background:rgba(0,0,0,.6); backdrop-filter:blur(4px);
+    z-index:400; display:none; align-items:flex-end; justify-content:center; animation:fadeIn .2s;
+  }
+  .modal-overlay.open { display:flex; }
+  .modal-overlay.centered { align-items:center; padding:16px; }
+  .modal { background:var(--card); backdrop-filter:blur(20px); border:1px solid var(--card-border);
+    border-radius:24px 24px 0 0; width:100%; max-width:500px; padding:24px 20px 32px;
+    max-height:85vh; overflow-y:auto; }
+  .modal.centered { border-radius:24px; max-width:420px; }
+  .modal-handle { width:40px; height:4px; border-radius:2px; background:var(--text-muted); opacity:.4; margin:0 auto 16px; }
+  .modal h2 { margin:0 0 20px; font-size:1.3em; color:var(--accent); text-align:center; }
 
-        .ripple {
-            position: absolute; border-radius: 50%;
-            background: rgba(255,255,255,0.5);
-            transform: scale(0);
-            animation: rippleAnim 0.6s ease-out;
-            pointer-events: none;
-        }
-        @keyframes rippleAnim {
-            to { transform: scale(4); opacity: 0; }
-        }
+  .setting-row { display:flex; align-items:center; justify-content:space-between; padding:14px 0; border-bottom:1px solid var(--divider); }
+  .setting-row:last-child { border-bottom:none; }
+  .setting-label { display:flex; flex-direction:column; gap:2px; }
+  .setting-title { font-weight:600; font-size:.95em; }
+  .setting-desc { font-size:.75em; color:var(--text-muted); }
+  .switch { position:relative; width:48px; height:28px; background:var(--input-bg); border-radius:14px; cursor:pointer; transition:background .3s; flex-shrink:0; }
+  .switch::after { content:''; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:var(--text-dim); transition:all .3s; }
+  .switch.on { background:var(--accent); }
+  .switch.on::after { left:23px; background:#fff; }
+  .setting-btn-danger { background:linear-gradient(135deg,var(--danger),#c0392b); color:#fff; border:none; padding:10px 16px; border-radius:10px; font-weight:600; font-size:.85em; cursor:pointer; }
 
-        .history-row, .fav-row {
-            display: flex; gap: 6px; margin-top: 10px;
-            overflow-x: auto; padding-bottom: 4px; scrollbar-width: none;
-            flex-wrap: wrap;
-        }
-        .history-row::-webkit-scrollbar { display: none; }
-        .history-chip {
-            padding: 6px 12px; border-radius: 20px;
-            background: var(--input-bg); color: var(--text);
-            font-size: 0.78em; cursor: pointer;
-            transition: all 0.2s; white-space: nowrap;
-        }
-        .history-chip:active { background: var(--accent); color: white; transform: scale(0.95); }
-        .fav-chip {
-            padding: 6px 12px; border-radius: 20px;
-            background: linear-gradient(135deg, var(--warning), #d68910);
-            color: white; font-size: 0.78em; cursor: pointer;
-            display: flex; align-items: center; gap: 4px;
-            white-space: nowrap; transition: transform 0.2s;
-        }
-        .fav-chip:active { transform: scale(0.95); }
-        .fav-chip .remove { opacity: 0.7; padding-left: 4px; }
+  .avatar-modal-img { width:100%; max-width:340px; aspect-ratio:1; border-radius:20px; object-fit:cover; margin:0 auto 16px; display:block; box-shadow:0 0 40px var(--accent); border:3px solid var(--accent); }
+  .avatar-modal-name { text-align:center; font-size:1.2em; font-weight:700; margin-bottom:6px; }
+  .avatar-modal-link { display:block; text-align:center; color:var(--accent); text-decoration:none; font-size:.9em; margin-top:12px; font-weight:600; }
 
-        .card {
-            background: var(--card); backdrop-filter: blur(10px);
-            border-radius: 16px; padding: 18px; margin-bottom: 14px;
-            border: 1px solid var(--card-border);
-            box-shadow: 0 4px 20px rgba(0,0,0,0.2);
-            opacity: 0; transform: translateY(15px);
-            animation: slideUp 0.5s ease-out forwards;
-            transition: background 0.4s, border-color 0.4s, transform 0.3s, box-shadow 0.3s;
-        }
-        .card:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(0,0,0,0.3); }
-        .card.collapsed .card-body { max-height: 0 !important; opacity: 0; margin-top: 0; }
-        .card-body {
-            max-height: 8000px; opacity: 1; overflow: hidden;
-            transition: max-height 0.4s, opacity 0.3s, margin-top 0.3s;
-            margin-top: 12px;
-        }
-        .section-title {
-            font-size: 1.05em; font-weight: 700; color: var(--warning);
-            margin: 0; display: flex; align-items: center; justify-content: space-between;
-            cursor: pointer; user-select: none;
-        }
-        .section-title .chevron {
-            font-size: 0.8em; transition: transform 0.3s; color: var(--text-muted);
-        }
-        .card.collapsed .chevron { transform: rotate(-90deg); }
+  .back-btn { position:fixed; top:12px; left:12px; height:44px; padding:0 16px; border-radius:22px;
+    background:var(--card); backdrop-filter:blur(10px); border:1px solid var(--card-border);
+    display:none; align-items:center; gap:6px; cursor:pointer; z-index:120;
+    font-size:14px; font-weight:600; color:var(--text); }
+  .back-btn.visible { display:flex; }
 
-        .profile-header { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
-        .profile-avatar-wrap {
-            width: 88px; height: 88px; flex-shrink: 0;
-            border-radius: 50%;
-            border: 3px solid var(--accent);
-            box-shadow: 0 0 20px var(--accent);
-            background: linear-gradient(90deg, var(--skeleton1) 25%, var(--skeleton2) 50%, var(--skeleton1) 75%);
-            background-size: 200% 100%;
-            animation: shimmer 1.5s infinite;
-            overflow: hidden;
-        }
-        .profile-avatar-wrap.loaded { animation: none; background: var(--stat-bg1); }
-        .profile-avatar-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-        .profile-avatar-wrap img.hidden-img { display: none; }
-        .profile-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-        .profile-info .nickname { font-size: 1.25em; font-weight: 700; word-break: break-word; line-height: 1.2; }
-        .profile-info .country { color: var(--text-dim); font-size: 0.85em; }
-        .profile-info .vac-badge {
-            display: inline-block; width: fit-content;
-            padding: 5px 12px; border-radius: 14px;
-            font-size: 0.75em; font-weight: 600;
-        }
-        .vac-badge.banned {
-            background: linear-gradient(135deg, #e74c3c, #c0392b);
-            color: white; box-shadow: 0 0 10px rgba(231,76,60,0.5);
-            animation: pulse 2s infinite;
-        }
-        .vac-badge.clean {
-            background: linear-gradient(135deg, #2ecc71, #27ae60);
-            color: white; box-shadow: 0 0 10px rgba(46,204,113,0.3);
-        }
-        @keyframes pulse {
-            0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.03); }
-        }
+  .breadcrumbs { position:fixed; top:64px; left:12px; display:none; align-items:center; gap:6px;
+    font-size:.75em; color:var(--text-muted); background:var(--card); backdrop-filter:blur(10px);
+    border:1px solid var(--card-border); padding:6px 12px; border-radius:14px; z-index:110;
+    max-width:70%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .breadcrumbs.visible { display:flex; }
+  .breadcrumbs .bc-item { color:var(--text-dim); }
+  .breadcrumbs .bc-item.current { color:var(--accent); font-weight:700; }
+  .breadcrumbs .bc-sep { opacity:.4; }
 
-        .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
-        .stat-item {
-            background: linear-gradient(135deg, var(--stat-bg1), var(--stat-bg2));
-            padding: 14px 12px; border-radius: 12px; text-align: center;
-            border: 1px solid rgba(233,69,96,0.1);
-            transition: transform 0.3s;
-        }
-        .stat-item:active { transform: scale(0.97); }
-        .stat-value { font-size: 1.5em; font-weight: 700; color: var(--accent); line-height: 1.1; }
-        .stat-label {
-            font-size: 0.78em; color: var(--text-dim); margin-top: 5px;
-            text-transform: uppercase; letter-spacing: 0.5px;
-        }
-        .profile-price {
-            margin-top: 12px; padding: 12px 16px;
-            background: linear-gradient(135deg, rgba(243,156,18,0.15), rgba(230,126,34,0.1));
-            border: 1px solid rgba(243,156,18,0.3);
-            border-radius: 12px; text-align: center;
-        }
-        .profile-price .pp-label {
-            color: var(--text-dim); font-size: 0.78em;
-            text-transform: uppercase; letter-spacing: 0.5px;
-        }
-        .profile-price .pp-value { color: var(--warning); font-size: 1.4em; font-weight: 700; margin-top: 4px; }
-        .profile-price .pp-sub { color: var(--text-muted); font-size: 0.75em; margin-top: 4px; }
+  .pull-indicator { position:fixed; top:8px; left:50%; transform:translateX(-50%) translateY(-60px);
+    background:var(--card); border:1px solid var(--card-border); border-radius:20px;
+    padding:8px 16px; font-size:.85em; color:var(--text-dim); transition:transform .3s;
+    z-index:90; pointer-events:none; }
+  .pull-indicator.active { transform:translateX(-50%) translateY(0); }
 
-        .share-btn {
-            display: block; width: 100%; margin-top: 12px;
-            padding: 12px; border-radius: 10px;
-            background: linear-gradient(135deg, #0088cc, #0066aa);
-            color: white; text-decoration: none;
-            text-align: center; font-weight: 600; font-size: 14px;
-            cursor: pointer; border: none;
-            box-shadow: 0 4px 12px rgba(0,136,204,0.3);
-            transition: transform 0.15s;
-        }
-        .share-btn:active { transform: scale(0.97); }
+  .toast-container { position:fixed; top:70px; left:50%; transform:translateX(-50%); z-index:300;
+    width:calc(100% - 32px); max-width:460px; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
+  .toast { background:var(--card); backdrop-filter:blur(15px); border:1px solid var(--card-border);
+    border-left:4px solid var(--accent); border-radius:12px; padding:12px 16px; color:var(--text);
+    font-size:.9em; font-weight:500; box-shadow:0 8px 30px rgba(0,0,0,.4);
+    animation:fadeInDown .35s; display:flex; align-items:center; gap:10px; pointer-events:auto; }
+  .toast.success { border-left-color:var(--success); }
+  .toast.error { border-left-color:var(--danger); }
+  .toast.warning { border-left-color:var(--warning); }
+  .toast.out { opacity:0; transform:translateY(-20px); transition:all .3s; }
 
-        .game-row, .plat-row, .rare-row, .inv-row, .wl-row, .friend-row, .goal-row {
-            display: flex; justify-content: space-between; align-items: center;
-            padding: 10px 0; border-bottom: 1px solid var(--divider);
-            opacity: 0; animation: fadeIn 0.4s ease-out forwards;
-        }
-        .game-row:last-child, .plat-row:last-child, .rare-row:last-child,
-        .inv-row:last-child, .wl-row:last-child, .friend-row:last-child,
-        .goal-row:last-child { border-bottom: none; }
+  .tabbar { position:fixed; bottom:0; left:0; right:0; height:68px;
+    background:var(--card); backdrop-filter:blur(20px); border-top:1px solid var(--card-border);
+    display:none; align-items:center; justify-content:space-around; z-index:95;
+    padding-bottom:env(safe-area-inset-bottom,0); padding-top:6px; }
+  .tabbar.visible { display:flex; }
+  .tabbar-item { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:3px; cursor:pointer; color:var(--text-muted); font-size:.7em; padding:4px 0; }
+  .tabbar-item:active { transform:scale(.92); }
+  .tabbar-item.active { color:var(--accent); }
+  .tabbar-item svg { width:22px; height:22px; stroke:currentColor; stroke-width:2; fill:none; stroke-linecap:round; stroke-linejoin:round; }
 
-        .game-name, .inv-name, .wl-name { flex: 1; margin-right: 10px; word-break: break-word; font-size: 0.92em; color: var(--text); }
-        .game-hours, .inv-price, .wl-price { color: var(--success); font-weight: 600; white-space: nowrap; font-size: 0.88em; }
+  .empty-state { text-align:center; padding:24px 16px; color:var(--text-muted); font-size:.9em; }
+  .empty-state svg { width:48px; height:48px; opacity:.4; stroke:currentColor; stroke-width:1.5; fill:none; margin-bottom:8px; }
+  .empty-state-title { font-weight:600; color:var(--text-dim); margin-bottom:4px; }
+  .empty-state-desc { font-size:.85em; }
 
-        .game-row.with-img { padding: 8px 0; }
-        .game-row.with-img .game-name { display: flex; align-items: center; }
-        .game-header-img {
-            width: 64px; height: 30px; border-radius: 4px; object-fit: cover;
-            margin-right: 10px; flex-shrink: 0; background: var(--skeleton1);
-        }
-        .inv-icon { width: 32px; height: 32px; margin-right: 10px; flex-shrink: 0; object-fit: contain; }
-        .inv-row { display: flex; align-items: center; }
-        .plat-name { color: var(--text); }
-        .plat-count { color: var(--success); font-weight: 600; float: right; }
-        .plat-row { font-size: 0.9em; }
-        .rare-game { color: var(--text-dim); font-size: 0.82em; }
-        .rare-percent { color: var(--danger); font-weight: 700; float: right; font-size: 0.9em; }
-        .rare-row { font-size: 0.88em; }
+  .header { text-align:center; margin:10px 0 25px; animation:fadeInDown .6s; }
+  .header h1 { color:var(--accent); font-size:2em; margin:0; text-shadow:0 0 20px var(--accent); }
+  .header p { color:var(--text-muted); font-size:.85em; margin:6px 0 0; }
 
-        .chart-container { position: relative; height: 260px; width: 100%; margin-top: 10px; }
+  .search-box { background:var(--card); backdrop-filter:blur(10px); border-radius:16px; padding:16px;
+    margin-bottom:16px; border:1px solid var(--card-border); animation:fadeInUp .6s; }
+  input[type=text], input.friend-search { width:100%; padding:14px 16px; border-radius:12px;
+    border:1px solid var(--input-border); background:var(--input-bg); color:var(--text);
+    font-size:16px; outline:none; transition:border-color .3s, box-shadow .3s; }
+  input:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(233,69,96,.15); }
+  input::placeholder { color:var(--text-muted); }
 
-        .goal-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
-        .goal-icon {
-            font-size: 1.8em; width: 44px; height: 44px;
-            display: flex; align-items: center; justify-content: center;
-            background: var(--stat-bg1); border-radius: 12px;
-            flex-shrink: 0; animation: pulse 3s ease-in-out infinite;
-        }
-        .goal-content { flex: 1; min-width: 0; }
-        .goal-title { font-size: 0.92em; font-weight: 700; margin-bottom: 2px; }
-        .goal-hint { font-size: 0.75em; color: var(--text-muted); margin-bottom: 6px; }
-        .goal-bar {
-            width: 100%; height: 6px; background: var(--stat-bg2);
-            border-radius: 3px; overflow: hidden;
-        }
-        .goal-bar-fill {
-            height: 100%; border-radius: 3px;
-            background: linear-gradient(90deg, var(--accent), var(--warning));
-            transition: width 0.8s ease-out;
-        }
-        .goal-progress { font-size: 0.72em; color: var(--text-dim); margin-top: 4px; }
+  button { width:100%; padding:14px; margin-top:10px; border-radius:12px; border:none;
+    background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; font-size:16px;
+    font-weight:600; cursor:pointer; transition:box-shadow .3s, transform .15s;
+    box-shadow:0 4px 15px rgba(233,69,96,.3); position:relative; overflow:hidden; }
+  button:active:not(:disabled) { transform:scale(.97); }
+  button:disabled { background:#555; box-shadow:none; cursor:not-allowed; }
+  button.secondary { background:var(--input-bg); color:var(--text); box-shadow:none; font-size:14px; padding:10px; margin-top:6px; }
 
-        .friend-categories { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
-        .friend-cat {
-            background: linear-gradient(135deg, var(--stat-bg1), var(--stat-bg2));
-            padding: 12px 8px; border-radius: 12px; text-align: center;
-            border: 1px solid rgba(233,69,96,0.1);
-        }
-        .friend-cat-value { font-size: 1.4em; font-weight: 700; line-height: 1.1; }
-        .friend-cat-label { font-size: 0.72em; color: var(--text-dim); margin-top: 4px; }
-        .friend-cat.playing .friend-cat-value { color: var(--accent); }
-        .friend-cat.online .friend-cat-value { color: var(--success); }
-        .friend-cat.offline .friend-cat-value { color: var(--text-muted); }
-        .friend-search { padding: 10px 12px !important; font-size: 0.85em !important; margin-bottom: 10px; }
-        .friend-section-header {
-            display: flex; align-items: center; gap: 8px;
-            padding: 10px 0 6px; font-size: 0.95em; font-weight: 600;
-            color: var(--text-dim); border-top: 1px solid var(--divider); margin-top: 8px;
-        }
-        .friend-section-header:first-child { border-top: none; margin-top: 0; }
-        .friend-section-header .dot { width: 8px; height: 8px; border-radius: 50%; }
-        .friend-section-header.playing .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: pulse 1.5s infinite; }
-        .friend-section-header.online .dot { background: var(--success); box-shadow: 0 0 8px var(--success); }
-        .friend-section-header.offline .dot { background: var(--text-muted); }
-        .friend-row {
-            padding: 10px 8px; font-size: 0.9em;
-            display: flex; align-items: center; justify-content: space-between;
-            border-radius: 8px; cursor: pointer;
-            transition: background 0.2s, transform 0.15s;
-        }
-        .friend-row:active { background: rgba(233,69,96,0.1); transform: scale(0.99); }
-        .friend-avatar { width: 32px; height: 32px; border-radius: 50%; margin-right: 10px; flex-shrink: 0; object-fit: cover; background: var(--skeleton1); }
-        .friend-name { flex: 1; display: flex; align-items: center; color: var(--text); }
-        .friend-game {
-            color: var(--accent); font-size: 0.82em; font-style: italic;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-            max-width: 140px; text-align: right;
-        }
-        .friend-arrow { color: var(--text-muted); font-size: 1.1em; margin-left: 8px; flex-shrink: 0; }
+  .ripple { position:absolute; border-radius:50%; background:rgba(255,255,255,.5); transform:scale(0); animation:rippleAnim .6s; pointer-events:none; }
+  @keyframes rippleAnim { to { transform:scale(4); opacity:0; } }
 
-        .compare-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
-        .compare-card {
-            background: linear-gradient(135deg, var(--stat-bg1), var(--stat-bg2));
-            border-radius: 12px; padding: 14px;
-            border: 1px solid rgba(233,69,96,0.1);
-            display: flex; align-items: center; gap: 12px;
-        }
-        .compare-avatar {
-            width: 56px; height: 56px; border-radius: 50%;
-            display: block; flex-shrink: 0;
-            border: 2px solid var(--accent); object-fit: cover;
-            background: var(--skeleton1);
-        }
-        .compare-name { font-size: 0.95em; font-weight: 700; margin-bottom: 6px; word-break: break-word; }
-        .compare-stat { font-size: 0.8em; color: var(--text-dim); margin: 2px 0; }
-        .compare-stat b { color: var(--accent); font-size: 1.1em; }
-        .compare-winner {
-            border: 2px solid var(--success) !important;
-            box-shadow: 0 0 15px rgba(46,204,113,0.3);
-        }
-        .vs-badge {
-            text-align: center; font-size: 1.1em; color: var(--warning);
-            font-weight: 700; margin: 12px 0;
-        }
+  .history-row, .fav-row { display:flex; gap:6px; margin-top:10px; overflow-x:auto; padding-bottom:4px; scrollbar-width:none; flex-wrap:wrap; }
+  .history-chip { padding:6px 12px; border-radius:20px; background:var(--input-bg); color:var(--text); font-size:.78em; cursor:pointer; white-space:nowrap; }
+  .fav-chip { padding:6px 12px; border-radius:20px; background:linear-gradient(135deg,var(--warning),#d68910); color:#fff; font-size:.78em; cursor:pointer; display:flex; align-items:center; gap:4px; white-space:nowrap; }
+  .fav-chip .remove { opacity:.7; padding-left:4px; }
 
-        .qr-box { text-align: center; padding: 10px 0; }
-        .qr-box img { width: 200px; height: 200px; border-radius: 12px; background: white; padding: 10px; }
-        .qr-box .qr-url { font-size: 0.8em; color: var(--text-muted); word-break: break-all; padding: 8px 0; }
+  .card { background:var(--card); backdrop-filter:blur(10px); border-radius:16px; padding:18px;
+    margin-bottom:14px; border:1px solid var(--card-border); box-shadow:0 4px 20px rgba(0,0,0,.2);
+    opacity:0; transform:translateY(15px); animation:slideUp .5s ease-out forwards;
+    scroll-margin-top:20px; content-visibility:auto; contain-intrinsic-size:0 400px;
+    will-change:transform, opacity; }
+  .card.collapsed .card-body { max-height:0 !important; opacity:0; margin-top:0; }
+  .card-body { max-height:8000px; opacity:1; overflow:hidden;
+    transition:max-height .4s, opacity .3s, margin-top .3s; margin-top:12px;
+    content-visibility:auto; contain-intrinsic-size:0 200px; }
+  .section-title { font-size:1.05em; font-weight:700; color:var(--warning); margin:0;
+    display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none; }
+  .section-title .chevron { font-size:.8em; transition:transform .3s; color:var(--text-muted); }
+  .card.collapsed .chevron { transform:rotate(-90deg); }
 
-        .skeleton {
-            background: linear-gradient(90deg, var(--skeleton1) 25%, var(--skeleton2) 50%, var(--skeleton1) 75%);
-            background-size: 200% 100%; animation: shimmer 1.5s infinite;
-            border-radius: 8px; height: 40px; margin: 8px 0;
-        }
-        .skeleton.short { height: 20px; width: 60%; }
-        .progress-bar {
-            width: 100%; height: 4px; background: var(--skeleton1);
-            border-radius: 2px; margin: 12px 0; overflow: hidden; position: relative;
-        }
-        .progress-bar::after {
-            content: ''; position: absolute; top: 0; left: 0; height: 100%; width: 30%;
-            background: linear-gradient(90deg, transparent, var(--accent), transparent);
-            animation: progress 1.5s ease-in-out infinite;
-        }
-        .info-line { color: var(--text-muted); text-align: center; padding: 8px 0; font-size: 0.82em; }
-        .error {
-            color: var(--danger); text-align: center; padding: 14px;
-            background: rgba(231,76,60,0.1); border: 1px solid rgba(231,76,60,0.3);
-            border-radius: 12px; margin-top: 10px;
-        }
-        .spinner {
-            border: 3px solid rgba(42,42,74,0.5); border-top: 3px solid var(--accent);
-            border-radius: 50%; width: 36px; height: 36px;
-            animation: spin 1s linear infinite; margin: 30px auto;
-        }
-        .hidden { display: none !important; }
+  .card.flip-in { animation:cardFlipIn .6s ease-out forwards; }
+  @keyframes cardFlipIn { 0%{opacity:0;transform:rotateY(-25deg) translateY(15px)} 100%{opacity:1;transform:rotateY(0) translateY(0)} }
+  .card.slide-in { animation:slideInLeft .45s ease-out forwards; }
+  @keyframes slideInLeft { from{opacity:0;transform:translateX(-40px)} to{opacity:1;transform:translateX(0)} }
 
-        @keyframes spin { to { transform: rotate(360deg); } }
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-        @keyframes fadeInDown { from { opacity: 0; transform: translateY(-20px); } to { opacity: 1; transform: translateY(0); } }
-        @keyframes slideUp { to { opacity: 1; transform: translateY(0); } }
-        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
-        @keyframes progress { 0% { left: -30%; } 100% { left: 100%; } }
-    </style>
+  .profile-banner { position:relative; margin:-18px -18px 18px; border-radius:16px 16px 0 0;
+    padding:32px 18px 24px; background:linear-gradient(135deg,var(--banner1),var(--banner2));
+    overflow:hidden; display:flex; flex-direction:column; align-items:center; gap:14px; }
+  .profile-banner::before { content:''; position:absolute; inset:-50%;
+    background:radial-gradient(circle at 30% 30%,var(--accent),transparent 60%);
+    opacity:.15; animation:bannerGlow 8s ease-in-out infinite; }
+  @keyframes bannerGlow { 0%,100%{transform:translate(0,0)} 50%{transform:translate(10%,10%)} }
+  .profile-banner-avatar { width:110px; height:110px; border-radius:50%; border:4px solid var(--accent);
+    box-shadow:0 0 30px var(--accent); overflow:hidden; cursor:pointer; position:relative; z-index:1;
+    transition:transform .25s; background:var(--skeleton1); }
+  .profile-banner-avatar:active { transform:scale(.94); }
+  .profile-banner-avatar img { width:100%; height:100%; object-fit:cover; display:block; }
+  .profile-banner-avatar img.hidden-img { display:none; }
+  .profile-banner-avatar.shimmer { animation:shimmer 1.5s infinite; background:linear-gradient(90deg,var(--skeleton1) 25%,var(--skeleton2) 50%,var(--skeleton1) 75%); background-size:200% 100%; }
+  .profile-banner-name { font-size:1.4em; font-weight:700; text-align:center; position:relative; z-index:1; word-break:break-word; line-height:1.2; }
+  .profile-banner-meta { display:flex; gap:12px; align-items:center; font-size:.82em; color:var(--text-dim);
+    position:relative; z-index:1; flex-wrap:wrap; justify-content:center; }
+  .profile-banner-meta > div { display:flex; align-items:center; gap:4px; }
+  .steamid-row { display:inline-flex; align-items:center; gap:6px; font-size:.75em; color:var(--text-muted);
+    cursor:pointer; padding:4px 10px; border-radius:10px; background:rgba(0,0,0,.2);
+    position:relative; z-index:1; }
+  .steamid-row:active { background:rgba(233,69,96,.3); }
+  .member-since { color:var(--warning); font-size:.82em; font-weight:600; position:relative; z-index:1; }
+
+  .open-steam-btn { display:flex; align-items:center; justify-content:center; gap:6px;
+    width:100%; margin-top:14px; padding:12px; border-radius:10px;
+    background:linear-gradient(135deg,#1b2838,#2a475e); color:#fff; text-decoration:none;
+    text-align:center; font-weight:600; font-size:14px; }
+  .open-steam-btn:active { transform:scale(.97); }
+
+  .online-status { display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:12px;
+    background:rgba(46,204,113,.15); color:var(--success); font-size:.75em; font-weight:600; }
+  .online-status.offline { background:rgba(160,160,176,.15); color:var(--text-muted); }
+  .online-status.in-game { background:rgba(233,69,96,.2); color:var(--accent); }
+  .online-status .dot { width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .online-status:not(.offline) .dot { animation:pulse 1.5s infinite; }
+
+  .badges-summary { display:flex; align-items:center; gap:16px; padding:14px; margin-bottom:12px;
+    background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2)); border-radius:14px; }
+  .badge-level-ring { position:relative; width:70px; height:70px; flex-shrink:0; }
+  .badge-level-ring svg { transform:rotate(-90deg); }
+  .badge-level-ring .bg { fill:none; stroke:var(--input-bg); stroke-width:6; }
+  .badge-level-ring .fg { fill:none; stroke:var(--accent); stroke-width:6; stroke-linecap:round; transition:stroke-dashoffset 1s ease-out; }
+  .badge-level-text { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-size:1.3em; font-weight:700; color:var(--accent); }
+  .badge-info { flex:1; min-width:0; }
+  .badge-info .bi-title { font-weight:700; font-size:1em; margin-bottom:4px; }
+  .badge-info .bi-xp { font-size:.8em; color:var(--text-dim); }
+  .badge-info .bi-bar { width:100%; height:6px; border-radius:3px; background:var(--input-bg); overflow:hidden; margin-top:6px; }
+  .badge-info .bi-bar > div { height:100%; background:linear-gradient(90deg,var(--accent),var(--warning)); border-radius:3px; transition:width 1s; }
+  .badge-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+
+  .steam-badge {
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:4px; padding:8px 6px; border-radius:12px; cursor:pointer;
+    background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2));
+    border:2px solid var(--card-border);
+    position:relative; overflow:hidden; min-height:110px;
+    transition:transform .15s; animation:fadeIn .4s ease-out backwards;
+  }
+  .steam-badge:active { transform:scale(.94); }
+  .steam-badge::before { content:''; position:absolute; inset:0;
+    background:radial-gradient(circle at 50% 0%, var(--tier-color, transparent), transparent 70%);
+    opacity:.25; pointer-events:none; }
+  .steam-badge[data-tier="grey"] { --tier-color:#888; border-color:#666; }
+  .steam-badge[data-tier="green"] { --tier-color:#2ecc71; border-color:#2ecc71; box-shadow:0 0 12px rgba(46,204,113,.3); }
+  .steam-badge[data-tier="blue"] { --tier-color:#3498db; border-color:#3498db; box-shadow:0 0 12px rgba(52,152,219,.4); }
+  .steam-badge[data-tier="purple"] { --tier-color:#9b59b6; border-color:#9b59b6; box-shadow:0 0 12px rgba(155,89,182,.5); }
+  .steam-badge[data-tier="gold"] { --tier-color:#f39c12; border-color:#f39c12; box-shadow:0 0 14px rgba(243,156,18,.6); }
+  .steam-badge-icon {
+    width:48px; height:48px; border-radius:8px; object-fit:cover; flex-shrink:0;
+    background:linear-gradient(135deg,var(--tier-color,#666),rgba(0,0,0,.3));
+    display:flex; align-items:center; justify-content:center;
+    font-size:1.8em; font-weight:700; color:#fff;
+  }
+  .steam-badge-id { font-size:.7em; color:var(--text-muted); position:absolute; top:6px; left:8px; font-weight:700; }
+  .steam-badge-lvl {
+    position:absolute; top:6px; right:6px;
+    background:linear-gradient(135deg,var(--tier-color,#666),rgba(0,0,0,.4));
+    color:#fff; font-size:.72em; font-weight:800;
+    padding:2px 8px; border-radius:10px; min-width:24px; text-align:center;
+    border:1px solid rgba(255,255,255,.3);
+  }
+  .steam-badge-xp { font-size:.62em; color:var(--text-muted); }
+
+  .game-row, .plat-row, .rare-row, .inv-row, .wl-row, .friend-row, .goal-row {
+    display:flex; justify-content:space-between; align-items:center;
+    padding:10px 0; border-bottom:1px solid var(--divider);
+    opacity:0; animation:fadeIn .4s ease-out forwards;
+  }
+  .game-row:last-child, .plat-row:last-child, .rare-row:last-child,
+  .inv-row:last-child, .wl-row:last-child, .friend-row:last-child, .goal-row:last-child { border-bottom:none; }
+
+  .game-name, .inv-name, .wl-name { flex:1; margin-right:10px; word-break:break-word; font-size:.92em; color:var(--text); user-select:none; }
+  .game-hours, .inv-price, .wl-price { color:var(--success); font-weight:600; white-space:nowrap; font-size:.88em; }
+  .game-row.with-img { padding:8px 0; }
+  .game-row.with-img .game-name { display:flex; align-items:center; }
+  .game-header-img { width:64px; height:30px; border-radius:4px; object-fit:cover; margin-right:10px; flex-shrink:0; background:var(--skeleton1); }
+  .inv-icon { width:32px; height:32px; margin-right:10px; flex-shrink:0; object-fit:contain; }
+  .inv-row { display:flex; align-items:center; }
+  .plat-name { color:var(--text); }
+  .plat-count { color:var(--success); font-weight:600; float:right; }
+  .plat-row { font-size:.9em; }
+  .rare-game { color:var(--text-dim); font-size:.82em; }
+  .rare-percent { color:var(--danger); font-weight:700; float:right; font-size:.9em; }
+  .rare-row { font-size:.88em; }
+
+  .games-filter { display:flex; gap:6px; margin-bottom:12px; overflow-x:auto; scrollbar-width:none; }
+  .filter-btn { padding:6px 14px; border-radius:20px; background:var(--input-bg); color:var(--text-dim);
+    font-size:.78em; font-weight:600; cursor:pointer; white-space:nowrap; transition:all .2s;
+    border:1px solid transparent; width:auto; margin:0; box-shadow:none; }
+  .filter-btn.active { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; box-shadow:0 4px 12px rgba(233,69,96,.3); }
+  .show-all-btn { width:100%; padding:8px; margin-top:8px; background:var(--input-bg); color:var(--text-dim); border:none; border-radius:10px; font-size:.85em; font-weight:600; cursor:pointer; }
+
+  .chart-container { position:relative; height:260px; width:100%; margin-top:10px; }
+
+  .goal-row { display:flex; align-items:center; gap:12px; padding:12px 0; }
+  .goal-icon { font-size:1.8em; width:44px; height:44px; display:flex; align-items:center; justify-content:center;
+    background:var(--stat-bg1); border-radius:12px; flex-shrink:0; animation:pulse 3s ease-in-out infinite; }
+  .goal-content { flex:1; min-width:0; }
+  .goal-title { font-size:.92em; font-weight:700; margin-bottom:2px; }
+  .goal-hint { font-size:.75em; color:var(--text-muted); margin-bottom:6px; }
+  .goal-bar { width:100%; height:6px; background:var(--stat-bg2); border-radius:3px; overflow:hidden; }
+  .goal-bar-fill { height:100%; border-radius:3px; background:linear-gradient(90deg,var(--accent),var(--warning)); transition:width .8s ease-out; }
+  .goal-progress { font-size:.72em; color:var(--text-dim); margin-top:4px; }
+
+  .friend-categories { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:14px; }
+  .friend-cat { background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2)); padding:12px 8px; border-radius:12px; text-align:center; border:1px solid rgba(233,69,96,.1); }
+  .friend-cat-value { font-size:1.4em; font-weight:700; line-height:1.1; }
+  .friend-cat-label { font-size:.72em; color:var(--text-dim); margin-top:4px; }
+  .friend-cat.playing .friend-cat-value { color:var(--accent); }
+  .friend-cat.online .friend-cat-value { color:var(--success); }
+  .friend-cat.offline .friend-cat-value { color:var(--text-muted); }
+  .friend-search { padding:10px 12px !important; font-size:.85em !important; margin-bottom:10px; }
+  .friend-section-header { display:flex; align-items:center; gap:8px; padding:10px 0 6px; font-size:.95em; font-weight:600; color:var(--text-dim); border-top:1px solid var(--divider); margin-top:8px; }
+  .friend-section-header:first-child { border-top:none; margin-top:0; }
+  .friend-section-header .dot { width:8px; height:8px; border-radius:50%; }
+  .friend-section-header.playing .dot { background:var(--accent); box-shadow:0 0 8px var(--accent); animation:pulse 1.5s infinite; }
+  .friend-section-header.online .dot { background:var(--success); box-shadow:0 0 8px var(--success); }
+  .friend-section-header.offline .dot { background:var(--text-muted); }
+  .friend-row { padding:10px 8px; font-size:.9em; display:flex; align-items:center; justify-content:space-between; border-radius:8px; cursor:pointer; }
+  .friend-row:active { background:rgba(233,69,96,.1); }
+  .friend-avatar { width:32px; height:32px; border-radius:50%; margin-right:10px; flex-shrink:0; object-fit:cover; background:var(--skeleton1); }
+  .friend-name { flex:1; display:flex; align-items:center; color:var(--text); }
+  .friend-game { color:var(--accent); font-size:.82em; font-style:italic; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:140px; text-align:right; }
+  .friend-arrow { color:var(--text-muted); font-size:1.1em; margin-left:8px; flex-shrink:0; }
+
+  .compare-grid { display:grid; grid-template-columns:1fr; gap:10px; margin-top:10px; }
+  .compare-card { background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2)); border-radius:12px; padding:14px; border:1px solid rgba(233,69,96,.1); display:flex; align-items:center; gap:12px; }
+  .compare-avatar { width:56px; height:56px; border-radius:50%; display:block; flex-shrink:0; border:2px solid var(--accent); object-fit:cover; background:var(--skeleton1); }
+  .compare-name { font-size:.95em; font-weight:700; margin-bottom:6px; word-break:break-word; }
+  .compare-stat { font-size:.8em; color:var(--text-dim); margin:2px 0; }
+  .compare-stat b { color:var(--accent); font-size:1.1em; }
+  .compare-winner { border:2px solid var(--success) !important; box-shadow:0 0 15px rgba(46,204,113,.3); }
+
+  .qr-box { text-align:center; padding:10px 0; }
+  .qr-box img { width:200px; height:200px; border-radius:12px; background:#fff; padding:10px; }
+  .qr-box .qr-url { font-size:.8em; color:var(--text-muted); word-break:break-all; padding:8px 0; }
+
+  .skeleton { background:linear-gradient(90deg,var(--skeleton1) 25%,var(--skeleton2) 50%,var(--skeleton1) 75%); background-size:200% 100%; animation:shimmer 1.5s infinite; border-radius:8px; height:40px; margin:8px 0; }
+  .progress-bar { width:100%; height:4px; background:var(--skeleton1); border-radius:2px; margin:12px 0; overflow:hidden; position:relative; }
+  .progress-bar::after { content:''; position:absolute; top:0; left:0; height:100%; width:30%; background:linear-gradient(90deg,transparent,var(--accent),transparent); animation:progress 1.5s infinite; }
+  .info-line { color:var(--text-muted); text-align:center; padding:8px 0; font-size:.82em; }
+  .error { color:var(--danger); text-align:center; padding:14px; background:rgba(231,76,60,.1); border:1px solid rgba(231,76,60,.3); border-radius:12px; margin-top:10px; }
+  .spinner { border:3px solid rgba(42,42,74,.5); border-top:3px solid var(--accent); border-radius:50%; width:36px; height:36px; animation:spin 1s linear infinite; margin:30px auto; }
+
+  .stats-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:16px; }
+  .stat-item { background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2)); padding:14px 12px;
+    border-radius:12px; text-align:center; border:1px solid rgba(233,69,96,.1); }
+  .stat-value { font-size:1.5em; font-weight:700; color:var(--accent); line-height:1.1; }
+  .stat-label { font-size:.78em; color:var(--text-dim); margin-top:5px; text-transform:uppercase; letter-spacing:.5px; }
+
+  .profile-price { margin-top:12px; padding:12px 16px;
+    background:linear-gradient(135deg,rgba(243,156,18,.15),rgba(230,126,34,.1));
+    border:1px solid rgba(243,156,18,.3); border-radius:12px; text-align:center; }
+  .profile-price .pp-label { color:var(--text-dim); font-size:.78em; text-transform:uppercase; letter-spacing:.5px; }
+  .profile-price .pp-value { color:var(--warning); font-size:1.4em; font-weight:700; margin-top:4px; }
+  .profile-price .pp-sub { color:var(--text-muted); font-size:.75em; margin-top:4px; }
+
+  .vac-badge { display:inline-block; width:fit-content; padding:5px 12px; border-radius:14px; font-size:.75em; font-weight:600; }
+  .vac-badge.banned { background:linear-gradient(135deg,#e74c3c,#c0392b); color:#fff; box-shadow:0 0 10px rgba(231,76,60,.5); animation:pulse 2s infinite; }
+  .vac-badge.clean { background:linear-gradient(135deg,#2ecc71,#27ae60); color:#fff; box-shadow:0 0 10px rgba(46,204,113,.3); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,*::before,*::after { animation-duration:.01ms !important; transition-duration:.01ms !important; }
+}
+</style>
 </head>
 <body>
-    <div class="top-progress" id="top-progress"></div>
-    <div class="load-timer" id="load-timer">
-        <span class="load-timer-icon">⏳</span>
-        <span class="load-timer-time" id="load-timer-time">0:00</span>
-        <span class="load-timer-label" id="load-timer-label">загрузка...</span>
-    </div>
-    <div class="theme-picker" id="theme-picker" title="Сменить тему">🎨</div>
-    <div class="theme-toggle" id="theme-toggle" title="Тёмная/светлая">🌙</div>
-    <div class="back-btn" id="back-btn">← Назад</div>
-    <div class="pull-indicator" id="pull-indicator">↓ Потяни для обновления</div>
+<div class="top-progress" id="top-progress"></div>
+<div class="load-timer" id="load-timer">
+  <div class="load-timer-row"><span class="load-timer-icon">⏳</span><span class="load-timer-time" id="load-timer-time">0:00</span></div>
+  <div class="load-steps">
+    <div class="load-step" data-step="profile">Профиль</div><span class="load-step-arrow">→</span>
+    <div class="load-step" data-step="games">Игры</div><span class="load-step-arrow">→</span>
+    <div class="load-step" data-step="ach">Ачивки</div><span class="load-step-arrow">→</span>
+    <div class="load-step" data-step="prices">Цены</div>
+  </div>
+</div>
+<div class="toast-container" id="toast-container"></div>
 
-    <div class="theme-menu" id="theme-menu">
-        <div class="theme-menu-item active" data-theme="dark">
-            <div class="theme-swatch" style="background: linear-gradient(135deg, #0f0f1e, #e94560)"></div>
-            🌙 Steam Dark
+<div class="settings-btn" id="settings-btn" title="Настройки">⚙️</div>
+<div class="theme-picker" id="theme-picker" title="Тема">🎨</div>
+<div class="theme-toggle" id="theme-toggle" title="Тёмная/светлая">🌙</div>
+<div class="back-btn" id="back-btn">← Назад</div>
+<div class="breadcrumbs" id="breadcrumbs"></div>
+<div class="pull-indicator" id="pull-indicator">↓ Потяни для обновления</div>
+
+<div class="theme-menu" id="theme-menu">
+  <div class="theme-menu-item active" data-theme="dark"><div class="theme-swatch" style="background:linear-gradient(135deg,#0f0f1e,#e94560)"></div>🌙 Steam Dark</div>
+  <div class="theme-menu-item" data-theme="light"><div class="theme-swatch" style="background:linear-gradient(135deg,#f0f0f5,#e94560)"></div>☀️ Light</div>
+  <div class="theme-menu-item" data-theme="cyberpunk"><div class="theme-swatch" style="background:linear-gradient(135deg,#0d0221,#ff00ff)"></div>🟣 Cyberpunk</div>
+  <div class="theme-menu-item" data-theme="matrix"><div class="theme-swatch" style="background:linear-gradient(135deg,#000d00,#00ff00)"></div>🟢 Matrix</div>
+  <div class="theme-menu-item" data-theme="ocean"><div class="theme-swatch" style="background:linear-gradient(135deg,#031a2e,#00b4ff)"></div>🌊 Ocean</div>
+  <div class="theme-menu-item" data-theme="red"><div class="theme-swatch" style="background:linear-gradient(135deg,#1a0000,#ff2222)"></div>🔴 Red</div>
+  <div class="theme-menu-item" data-theme="tg"><div class="theme-swatch" style="background:linear-gradient(135deg,#2AABEE,#229ED9)"></div>📱 Telegram</div>
+</div>
+
+<div class="modal-overlay" id="settings-modal">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <h2>⚙️ Настройки</h2>
+    <div class="setting-row"><div class="setting-label"><div class="setting-title">🔊 Звуки</div><div class="setting-desc">Клики</div></div><div class="switch" id="set-sound"></div></div>
+    <div class="setting-row"><div class="setting-label"><div class="setting-title">📳 Вибрация</div><div class="setting-desc">Haptic</div></div><div class="switch" id="set-haptic"></div></div>
+    <div class="setting-row"><div class="setting-label"><div class="setting-title">📱 Тема Telegram</div><div class="setting-desc">Подхват темы</div></div><div class="switch" id="set-tgtheme"></div></div>
+    <div class="setting-row"><div class="setting-label"><div class="setting-title">🌗 Авто-тема</div><div class="setting-desc">День/ночь</div></div><div class="switch" id="set-autotheme"></div></div>
+    <div class="setting-row"><div class="setting-label"><div class="setting-title">📦 Компактный</div><div class="setting-desc">Плотная вёрстка</div></div><div class="switch" id="set-compact"></div></div>
+    <div class="setting-row"><div class="setting-label"><div class="setting-title">🗑 Кэш</div><div class="setting-desc">Сбросить данные</div></div><button class="setting-btn-danger" id="set-clear-cache">Очистить</button></div>
+    <div class="setting-row"><div class="setting-label"><div class="setting-title">🔄 История</div><div class="setting-desc">Удалить недавние</div></div><button class="setting-btn-danger" id="set-clear-history">Сбросить</button></div>
+  </div>
+</div>
+
+<div class="modal-overlay centered" id="avatar-modal">
+  <div class="modal centered">
+    <div class="modal-handle"></div>
+    <img class="avatar-modal-img" id="avatar-modal-img" src="" alt="">
+    <div class="avatar-modal-name" id="avatar-modal-name">—</div>
+    <a class="avatar-modal-link" id="avatar-modal-link" href="#" target="_blank" rel="noopener">Открыть в Steam →</a>
+  </div>
+</div>
+
+<div class="modal-overlay centered" id="badge-modal">
+  <div class="modal centered">
+    <div class="modal-handle"></div>
+    <div id="badge-modal-content"></div>
+  </div>
+</div>
+
+<div class="container">
+  <div class="header"><h1>🎮 Steam Stats</h1><p>Полная статистика любого профиля</p></div>
+
+  <div class="search-box">
+    <input type="text" id="steam-input" placeholder="SteamID или ссылка" autocomplete="off">
+    <div class="history-row hidden" id="history-row"></div>
+    <div class="fav-row hidden" id="fav-row"></div>
+    <button id="load-btn">Показать статистику</button>
+    <button class="secondary" id="fav-btn">⭐ В избранное</button>
+  </div>
+
+  <div id="error" class="error hidden"></div>
+  <div id="loading" class="spinner hidden"></div>
+
+  <div id="result" class="hidden">
+    <div class="card" data-section="profile" id="profile-card">
+      <div class="profile-banner">
+        <div class="profile-banner-avatar shimmer" id="avatar-wrap"><img id="avatar" src="" alt="" class="hidden-img"></div>
+        <div class="profile-banner-name"><span id="nickname">—</span></div>
+        <div class="profile-banner-meta">
+          <div id="country">🌍 —</div>
+          <div class="online-status offline" id="online-status"><span class="dot"></span><span id="online-text">—</span></div>
         </div>
-        <div class="theme-menu-item" data-theme="light">
-            <div class="theme-swatch" style="background: linear-gradient(135deg, #f0f0f5, #e94560)"></div>
-            ☀️ Light
-        </div>
-        <div class="theme-menu-item" data-theme="cyberpunk">
-            <div class="theme-swatch" style="background: linear-gradient(135deg, #0d0221, #ff00ff)"></div>
-            🟣 Cyberpunk
-        </div>
-        <div class="theme-menu-item" data-theme="matrix">
-            <div class="theme-swatch" style="background: linear-gradient(135deg, #000d00, #00ff00)"></div>
-            🟢 Matrix
-        </div>
-        <div class="theme-menu-item" data-theme="ocean">
-            <div class="theme-swatch" style="background: linear-gradient(135deg, #031a2e, #00b4ff)"></div>
-            🌊 Ocean
-        </div>
-        <div class="theme-menu-item" data-theme="red">
-            <div class="theme-swatch" style="background: linear-gradient(135deg, #1a0000, #ff2222)"></div>
-            🔴 Red
-        </div>
-    </div>
-
-    <div class="container">
-        <div class="header">
-            <h1>🎮 Steam Stats</h1>
-            <p>Полная статистика любого профиля</p>
-        </div>
-
-        <div class="search-box">
-            <input type="text" id="steam-input" placeholder="SteamID или ссылка" autocomplete="off">
-            <div class="history-row hidden" id="history-row"></div>
-            <div class="fav-row hidden" id="fav-row"></div>
-            <button id="load-btn">Показать статистику</button>
-            <button class="secondary" id="fav-btn">⭐ Добавить в избранное</button>
-        </div>
-
-        <div id="error" class="error hidden"></div>
-        <div id="loading" class="spinner hidden"></div>
-
-        <div id="result" class="hidden">
-            <div class="card">
-                <div class="profile-header">
-                    <div class="profile-avatar-wrap" id="avatar-wrap">
-                        <img id="avatar" src="" alt="" class="hidden-img">
-                    </div>
-                    <div class="profile-info">
-                        <div class="nickname" id="nickname">—</div>
-                        <div class="country" id="country"></div>
-                        <div class="vac-badge hidden" id="vac-badge"></div>
-                    </div>
-                </div>
-                <div class="stats-grid">
-                    <div class="stat-item"><div class="stat-value" id="stat-games">—</div><div class="stat-label">Игр</div></div>
-                    <div class="stat-item"><div class="stat-value" id="stat-hours">—</div><div class="stat-label">Часов</div></div>
-                    <div class="stat-item"><div class="stat-value" id="stat-2weeks">—</div><div class="stat-label">За 2 недели</div></div>
-                    <div class="stat-item"><div class="stat-value" id="stat-ach">—</div><div class="stat-label">Достижений</div></div>
-                </div>
-                <div class="profile-price hidden" id="profile-price">
-                    <div class="pp-label">💰 Стоимость библиотеки</div>
-                    <div class="pp-value" id="pp-value">—</div>
-                    <div class="pp-sub" id="pp-sub"></div>
-                </div>
-
-                <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                    <button class="secondary" id="watch-vac-btn" style="margin-top:0;font-size:13px;padding:10px">
-                        🛡 VAC: выкл
-                    </button>
-                    <button class="secondary" id="watch-ach-btn" style="margin-top:0;font-size:13px;padding:10px">
-                        🏆 Достижения: выкл
-                    </button>
-                </div>
-                <div id="watch-info" class="info-line" style="padding:6px 0 0"></div>
-
-                <button class="share-btn" id="share-btn">📤 Поделиться профилем</button>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🎯 Цели <span class="chevron">▼</span></div>
-                <div class="card-body">
-                    <div id="goals-content"><div class="skeleton"></div></div>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">📱 QR-код профиля <span class="chevron">▼</span></div>
-                <div class="card-body">
-                    <div class="qr-box" id="qr-box">
-                        <div class="skeleton" style="width:200px;height:200px;margin:10px auto"></div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">👥 Друзья <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="friends-content"><div class="skeleton"></div></div></div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🎯 Топ-10 игр <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="top-games"><div class="skeleton"></div></div></div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">📈 График по часам <span class="chevron">▼</span></div>
-                <div class="card-body">
-                    <div class="chart-container"><canvas id="hours-chart"></canvas></div>
-                    <div class="info-line">Топ-10 игр по времени</div>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🏆 Рейтинг друзей по часам <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="friends-top-content"><div class="skeleton"></div></div></div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🎒 Инвентарь CS2 <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="inventory-content"><div class="skeleton"></div></div></div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🌐 Wishlist <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="wishlist-content"><div class="skeleton"></div></div></div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">📊 CS2 / Dota 2 статистика <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="cs2-stats-content"><div class="skeleton"></div></div></div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🏅 Редкость аккаунта <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="rarity-content"><div class="skeleton"></div></div></div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🎬 Steam Wrapped <span class="chevron">▼</span></div>
-                <div class="card-body">
-                    <div class="info-line">PNG-карточка с твоими итогами.</div>
-                    <button id="wrapped-btn" style="margin-top:10px">🎨 Сгенерировать карточку</button>
-                    <div id="wrapped-content" style="margin-top:14px"></div>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">💎 Платины <span class="chevron">▼</span></div>
-                <div class="card-body">
-                    <div id="plat-info" class="info-line"></div>
-                    <div id="plats-list"><div class="progress-bar"></div><div class="info-line">⏳ Сканирую...</div></div>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="section-title">🔥 Редкие достижения <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="rare-list"><div class="skeleton"></div></div></div>
-            </div>
-        </div>
-
-        <div class="card hidden" id="compare-card">
-            <div class="section-title">⚔️ Сравнение профилей (2-5) <span class="chevron">▼</span></div>
-            <div class="card-body">
-                <input type="text" id="compare-id2" placeholder="2-й SteamID" autocomplete="off">
-                <input type="text" id="compare-id3" placeholder="3-й SteamID (опционально)" autocomplete="off" style="margin-top:8px">
-                <input type="text" id="compare-id4" placeholder="4-й SteamID (опционально)" autocomplete="off" style="margin-top:8px">
-                <input type="text" id="compare-id5" placeholder="5-й SteamID (опционально)" autocomplete="off" style="margin-top:8px">
-                <button id="compare-btn">Сравнить</button>
-                <div id="compare-content" style="margin-top:14px"></div>
-            </div>
-        </div>
+        <div class="member-since hidden" id="member-since"></div>
+        <div class="steamid-row hidden" id="steamid-row"><span>🆔</span><span id="steamid-text">—</span><span id="steamid-copy-icon">📋</span></div>
+        <div class="vac-badge hidden" id="vac-badge" style="display:none"></div>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-item"><div class="stat-value" id="stat-games">0</div><div class="stat-label">Игр</div></div>
+        <div class="stat-item"><div class="stat-value" id="stat-hours">0</div><div class="stat-label">Часов</div></div>
+        <div class="stat-item"><div class="stat-value" id="stat-2weeks">0 ч</div><div class="stat-label">За 2 недели</div></div>
+        <div class="stat-item"><div class="stat-value" id="stat-ach">0</div><div class="stat-label">Достижений</div></div>
+      </div>
+      <div class="profile-price hidden" id="profile-price">
+        <div class="pp-label">💰 Стоимость библиотеки</div>
+        <div class="pp-value" id="pp-value">—</div>
+        <div class="pp-sub" id="pp-sub"></div>
+      </div>
+      <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <button class="secondary" id="watch-vac-btn" style="margin-top:0;font-size:13px;padding:10px">🛡 VAC: выкл</button>
+        <button class="secondary" id="watch-ach-btn" style="margin-top:0;font-size:13px;padding:10px">🏆 Достижения: выкл</button>
+      </div>
+      <div id="watch-info" class="info-line" style="padding:6px 0 0"></div>
+      <div style="margin-top:10px;font-size:.8em;color:var(--text-muted);text-align:center">👥 Следить за друзьями:</div>
+      <div style="margin-top:8px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+        <button class="secondary" id="fw-online-btn" style="margin-top:0;font-size:12px;padding:8px">🟢 Онлайн</button>
+        <button class="secondary" id="fw-games-btn" style="margin-top:0;font-size:12px;padding:8px">🎮 Покупки</button>
+        <button class="secondary" id="fw-ach-btn" style="margin-top:0;font-size:12px;padding:8px">🏆 Ачивки</button>
+      </div>
+      <a class="open-steam-btn" id="open-steam-btn" href="#" target="_blank" rel="noopener">🎮 Открыть в Steam</a>
+      <button class="secondary" id="share-btn" style="background:linear-gradient(135deg,#0088cc,#0066aa);color:#fff;margin-top:10px">📤 Поделиться</button>
+      <button class="secondary" id="refresh-btn" style="margin-top:10px;width:100%">🔄 Обновить данные</button>
     </div>
 
-    <script>
-        const tg = window.Telegram?.WebApp;
-        if (tg) { tg.ready(); tg.expand(); }
+    <div class="card" data-section="badges" id="card-badges">
+      <div class="section-title">🏅 Значки Steam <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="badges-content"><div class="skeleton"></div></div></div>
+    </div>
 
-        // === 🦥 ЛЕНИВАЯ ЗАГРУЗКА ===
-        const lazyLoaders = new Map();
-        const lazyObserver = new IntersectionObserver((entries) => {
-            entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    const loader = lazyLoaders.get(entry.target);
-                    if (loader) {
-                        loader();
-                        lazyLoaders.delete(entry.target);
-                        lazyObserver.unobserve(entry.target);
-                    }
-                }
-            });
-        }, { rootMargin: '200px' });
+    <div class="card" data-section="shelf" id="card-shelf">
+      <div class="section-title">🏆 Полка достижений <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="shelf-content"><div class="skeleton"></div></div></div>
+    </div>
 
-        function registerLazy(containerId, loader) {
-            const container = document.getElementById(containerId);
-            if (!container) return;
-            // Быстрая загрузка: все независимые блоки стартуют сразу,
-            // а не ждут прокрутки до карточки.
-            try {
-                const result = loader();
-                if (result && typeof result.catch === 'function') result.catch(() => {});
-            } catch (e) {
-                console.debug('lazy loader:', containerId, e);
-            }
+    <div class="card" data-section="goals" id="card-goals">
+      <div class="section-title">🎯 Цели <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="goals-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="qr" id="card-qr">
+      <div class="section-title">📱 QR-код <span class="chevron">▼</span></div>
+      <div class="card-body"><div class="qr-box" id="qr-box"><div class="skeleton" style="width:200px;height:200px;margin:10px auto"></div></div></div>
+    </div>
+
+    <div class="card" data-section="friends" id="card-friends">
+      <div class="section-title">👥 Друзья <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="friends-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="top-games" id="card-top-games">
+      <div class="section-title">🎯 Топ игр <span class="chevron">▼</span></div>
+      <div class="card-body">
+        <div class="games-filter">
+          <button class="filter-btn active" data-sort="hours">⏱️ По часам</button>
+          <button class="filter-btn" data-sort="name">🔤 По алфавиту</button>
+          <button class="filter-btn" data-sort="appid">📅 По дате</button>
+        </div>
+        <div id="top-games"><div class="skeleton"></div></div>
+        <button class="show-all-btn hidden" id="show-all-games">Показать все →</button>
+      </div>
+    </div>
+
+    <div class="card" data-section="recent" id="card-recent">
+      <div class="section-title">🕒 За 2 недели <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="recent-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="chart" id="card-chart">
+      <div class="section-title">📈 График <span class="chevron">▼</span></div>
+      <div class="card-body"><div class="chart-container"><canvas id="hours-chart"></canvas></div></div>
+    </div>
+
+    <div class="card" data-section="common" id="card-common">
+      <div class="section-title">🔗 Общие игры <span class="chevron">▼</span></div>
+      <div class="card-body">
+        <input type="text" id="common-id" placeholder="SteamID друга" autocomplete="off">
+        <button id="common-btn" style="margin-top:8px">Найти общие</button>
+        <div id="common-content" style="margin-top:14px"></div>
+      </div>
+    </div>
+
+    <div class="card" data-section="genres" id="card-genres">
+      <div class="section-title">🎨 Жанры <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="genres-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="history" id="card-history">
+      <div class="section-title">📊 Что изменилось <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="history-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="friends-top" id="card-friends-top">
+      <div class="section-title">🏆 Рейтинг друзей <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="friends-top-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="inventory" id="card-inventory">
+      <div class="section-title">🎒 Инвентарь CS2 <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="inventory-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="wishlist" id="card-wishlist">
+      <div class="section-title">🌐 Wishlist <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="wishlist-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="cs2" id="card-cs2">
+      <div class="section-title">📊 CS2 <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="cs2-stats-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="rarity" id="card-rarity">
+      <div class="section-title">🏅 Редкость <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="rarity-content"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="plats" id="card-plats">
+      <div class="section-title">💎 Платины <span class="chevron">▼</span></div>
+      <div class="card-body">
+        <div id="plat-info" class="info-line"></div>
+        <div id="plats-list"><div class="progress-bar"></div></div>
+      </div>
+    </div>
+
+    <div class="card" data-section="rare" id="card-rare">
+      <div class="section-title">🔥 Редкие достижения <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="rare-list"><div class="skeleton"></div></div></div>
+    </div>
+
+    <div class="card" data-section="export" id="card-export">
+      <div class="section-title">💾 Экспорт <span class="chevron">▼</span></div>
+      <div class="card-body">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <button class="secondary" id="export-csv" style="margin-top:0">📊 CSV</button>
+          <button class="secondary" id="export-json" style="margin-top:0">📋 JSON</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card hidden" id="compare-card" data-section="compare">
+    <div class="section-title">⚔️ Сравнение (2-5) <span class="chevron">▼</span></div>
+    <div class="card-body">
+      <input type="text" id="compare-id2" placeholder="2-й SteamID" autocomplete="off">
+      <input type="text" id="compare-id3" placeholder="3-й (опц.)" autocomplete="off" style="margin-top:8px">
+      <input type="text" id="compare-id4" placeholder="4-й (опц.)" autocomplete="off" style="margin-top:8px">
+      <input type="text" id="compare-id5" placeholder="5-й (опц.)" autocomplete="off" style="margin-top:8px">
+      <button id="compare-btn">Сравнить</button>
+      <div id="compare-content" style="margin-top:14px"></div>
+    </div>
+  </div>
+</div>
+
+<div class="tabbar" id="tabbar">
+  <div class="tabbar-item" data-target="top" data-top="1"><svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>Профиль</span></div>
+  <div class="tabbar-item" data-target="card-top-games"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h4M8 10v4M15 12h.01M18 12h.01"/></svg><span>Игры</span></div>
+  <div class="tabbar-item" data-target="card-friends"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Друзья</span></div>
+  <div class="tabbar-item" data-target="card-plats"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg><span>Ачивки</span></div>
+  <div class="tabbar-item" data-target="card-badges"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span>Значки</span></div>
+</div>
+
+<script>
+const tg = window.Telegram?.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+let _chartLoading = null;
+function loadChartJS() {
+  if (window.Chart) return Promise.resolve(window.Chart);
+  if (_chartLoading) return _chartLoading;
+  _chartLoading = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js';
+    s.async = true; s.onload = () => res(window.Chart); s.onerror = () => rej(new Error('Chart fail'));
+    document.head.appendChild(s);
+  });
+  return _chartLoading;
+}
+
+const SETTINGS_KEY = 'steam_settings';
+const defSettings = {sound:true, haptic:true, tgTheme:false, autoTheme:false, compact:false};
+function getSettings() { try { return {...defSettings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}')}; } catch(e) { return {...defSettings}; } }
+function saveSettings(s) { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); try { _bc?.postMessage({type:'settings', payload:s}); } catch(e){} }
+let SETTINGS = getSettings();
+
+let _bc = null;
+try {
+  _bc = new BroadcastChannel('steam_sync');
+  _bc.onmessage = (e) => {
+    if (e.data.type === 'settings') { SETTINGS = {...SETTINGS, ...e.data.payload}; refreshSettingsUI(); applyCompact(SETTINGS.compact); }
+    if (e.data.type === 'theme') { _applyTheme(e.data.payload); }
+  };
+} catch(e) {}
+
+const _imgCache = new Map();
+const IDB_NAME = 'steam_img_cache_v2';
+let _idb = null;
+function openIDB() {
+  if (_idb) return Promise.resolve(_idb);
+  return new Promise((resolve) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains('imgs')) db.createObjectStore('imgs', {keyPath:'url'}); };
+    req.onsuccess = () => { _idb = req.result; resolve(_idb); };
+    req.onerror = () => resolve(null);
+  });
+}
+async function cachedImgSrc(url) {
+  if (_imgCache.has(url)) return _imgCache.get(url);
+  try {
+    const db = await openIDB(); if (!db) return url;
+    const tx = db.transaction('imgs','readonly'); const store = tx.objectStore('imgs');
+    const r = store.get(url);
+    const d = await new Promise(res => { r.onsuccess = () => res(r.result); r.onerror = () => res(null); });
+    if (d && d.dataUrl) { _imgCache.set(url, d.dataUrl); return d.dataUrl; }
+  } catch(e) {}
+  return url;
+}
+async function cacheImg(url) {
+  try {
+    const resp = await fetch(url, {mode:'cors'}); const blob = await resp.blob();
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      const db = await openIDB(); if (!db) return;
+      const tx = db.transaction('imgs','readwrite');
+      tx.objectStore('imgs').put({url, dataUrl: reader.result});
+    };
+    reader.readAsDataURL(blob);
+  } catch(e) {}
+}
+
+function withViewTransition(fn) {
+  if (!document.startViewTransition) { fn(); return; }
+  document.startViewTransition(fn);
+}
+
+const _escCache = new Map();
+function escapeHtml(s) {
+  const str = String(s);
+  if (_escCache.has(str)) return _escCache.get(str);
+  const res = str.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  if (_escCache.size < 500) _escCache.set(str, res);
+  return res;
+}
+
+const toastContainer = document.getElementById('toast-container');
+function showToast(msg, type = 'info', duration = 3000) {
+  const icon = {success:'✅', error:'❌', warning:'⚠️', info:'ℹ️'}[type] || 'ℹ️';
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.innerHTML = `<span>${icon}</span><span>${escapeHtml(msg)}</span>`;
+  toastContainer.appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, duration);
+}
+
+function debounce(fn, ms = 300) { let t; return function(...a) { clearTimeout(t); t = setTimeout(() => fn.apply(this, a), ms); }; }
+
+const lazyLoaders = new Map();
+const lazyObserver = new IntersectionObserver((entries) => {
+  entries.forEach(entry => {
+    if (entry.isIntersecting) {
+      const l = lazyLoaders.get(entry.target);
+      if (l) { l(); lazyLoaders.delete(entry.target); lazyObserver.unobserve(entry.target); }
+    }
+  });
+}, { rootMargin: '1000px' });
+function registerLazy(id, loader) {
+  const c = document.getElementById(id); if (!c) return;
+  const card = c.closest('.card') || c;
+  lazyLoaders.set(card, loader); lazyObserver.observe(card);
+}
+function clearLazy() { lazyLoaders.clear(); document.querySelectorAll('.card').forEach(c => lazyObserver.unobserve(c)); }
+
+function morphTo(container, htmlContent) {
+  const sk = container.querySelector('.skeleton, .progress-bar');
+  if (sk) {
+    sk.classList.add('morph-out');
+    setTimeout(() => {
+      container.innerHTML = htmlContent;
+      container.classList.add('morph-in');
+      setTimeout(() => container.classList.remove('morph-in'), 400);
+    }, 250);
+  } else {
+    container.innerHTML = htmlContent;
+    container.classList.add('morph-in');
+    setTimeout(() => container.classList.remove('morph-in'), 400);
+  }
+}
+
+function typewriter(el, text, speed = 40) {
+  el.textContent = ''; let i = 0;
+  const cursor = document.createElement('span');
+  cursor.className = 'typewriter-cursor';
+  el.appendChild(cursor);
+  const t = setInterval(() => {
+    if (i < text.length) { cursor.insertAdjacentText('beforebegin', text[i]); i++; }
+    else { clearInterval(t); setTimeout(() => cursor.remove(), 800); }
+  }, speed);
+}
+
+function emptyState(title, desc = '', icon = 'inbox') {
+  const icons = {
+    inbox: '<svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>',
+    lock: '<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    ghost: '<svg viewBox="0 0 24 24"><path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"/></svg>'
+  };
+  return `<div class="empty-state">${icons[icon]||icons.inbox}<div class="empty-state-title">${escapeHtml(title)}</div>${desc ? `<div class="empty-state-desc">${escapeHtml(desc)}</div>` : ''}</div>`;
+}
+
+let audioCtx = null;
+function initAudio() { if (!audioCtx) { try { audioCtx = new (window.AudioContext||window.webkitAudioContext)(); } catch(e) {} } }
+function playSound(freq = 800, dur = .06, vol = .15) {
+  if (!SETTINGS.sound) return;
+  try {
+    initAudio(); if (!audioCtx) return;
+    const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.frequency.value = freq; osc.type = 'sine';
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(.001, audioCtx.currentTime + dur);
+    osc.start(); osc.stop(audioCtx.currentTime + dur);
+  } catch(e) {}
+}
+function soundClick() { playSound(900, .05, .12); }
+function soundSuccess() { playSound(1200, .12, .15); setTimeout(() => playSound(1600, .1, .12), 80); }
+function soundError() { playSound(300, .2, .18); }
+
+function haptic(t='light') { if (!SETTINGS.haptic) return; try { tg?.HapticFeedback?.impactOccurred(t); } catch(e) {} }
+function hapticNotify(t='success') { if (!SETTINGS.haptic) return; try { tg?.HapticFeedback?.notificationOccurred(t); } catch(e) {} }
+
+function attachRipple(el) {
+  el.addEventListener('click', function(e) {
+    const rect = this.getBoundingClientRect(); const r = document.createElement('span');
+    const size = Math.max(rect.width, rect.height);
+    r.className = 'ripple';
+    r.style.width = r.style.height = size + 'px';
+    r.style.left = (e.clientX - rect.left - size/2) + 'px';
+    r.style.top = (e.clientY - rect.top - size/2) + 'px';
+    this.appendChild(r); setTimeout(() => r.remove(), 600);
+  });
+}
+document.querySelectorAll('button').forEach(attachRipple);
+
+const THEME_ICONS = {dark:'🌙', light:'☀️', cyberpunk:'🟣', matrix:'🟢', ocean:'🌊', red:'🔴', tg:'📱'};
+function _applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('steam_theme', theme);
+  document.getElementById('theme-toggle').textContent = THEME_ICONS[theme] || '🌙';
+  document.querySelectorAll('.theme-menu-item').forEach(it => it.classList.toggle('active', it.dataset.theme === theme));
+}
+function applyTheme(theme) { _applyTheme(theme); try { _bc?.postMessage({type:'theme', payload:theme}); } catch(e){} }
+_applyTheme(localStorage.getItem('steam_theme') || 'dark');
+
+function applyAutoTheme() {
+  if (!SETTINGS.autoTheme || SETTINGS.tgTheme) return;
+  const h = new Date().getHours(); const night = h >= 20 || h < 7;
+  const cur = localStorage.getItem('steam_theme') || 'dark';
+  if (night && cur === 'light') applyTheme('dark');
+  else if (!night && cur === 'dark') applyTheme('light');
+}
+function applyCompact(on) { document.body.classList.toggle('compact-mode', on); }
+if (SETTINGS.compact) applyCompact(true);
+if (SETTINGS.autoTheme) { applyAutoTheme(); setInterval(applyAutoTheme, 30 * 60 * 1000); }
+
+function applyTgTheme() {
+  if (!SETTINGS.tgTheme || !tg) return;
+  const s = tg.colorScheme;
+  if (s === 'light') applyTheme('light'); else if (s === 'dark') applyTheme('dark');
+}
+if (tg?.onEvent) tg.onEvent('themeChanged', applyTgTheme);
+if (SETTINGS.tgTheme) applyTgTheme();
+
+const themeMenu = document.getElementById('theme-menu');
+let _themeOpenedAt = 0;
+function openThemeMenu(e) {
+  e.stopPropagation(); e.preventDefault();
+  _themeOpenedAt = Date.now();
+  haptic('light'); soundClick();
+  themeMenu.classList.toggle('open');
+}
+document.getElementById('theme-picker').addEventListener('pointerup', openThemeMenu);
+document.getElementById('theme-picker').addEventListener('click', e => e.stopPropagation());
+themeMenu.addEventListener('click', e => e.stopPropagation());
+document.addEventListener('pointerup', (e) => {
+  if (Date.now() - _themeOpenedAt < 250) return;
+  if (!themeMenu.contains(e.target)) themeMenu.classList.remove('open');
+});
+document.querySelectorAll('.theme-menu-item').forEach(item => {
+  item.addEventListener('click', () => {
+    haptic('medium'); soundClick();
+    const theme = item.dataset.theme;
+    if (theme === 'tg') { SETTINGS.tgTheme = true; saveSettings(SETTINGS); refreshSettingsUI(); applyTgTheme(); }
+    else { SETTINGS.tgTheme = false; saveSettings(SETTINGS); refreshSettingsUI(); withViewTransition(() => applyTheme(theme)); }
+    themeMenu.classList.remove('open');
+  });
+});
+document.getElementById('theme-toggle').addEventListener('click', (e) => {
+  e.stopPropagation();
+  haptic('medium'); soundClick();
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'light' ? 'dark' : 'light';
+  SETTINGS.tgTheme = false; saveSettings(SETTINGS); refreshSettingsUI();
+  withViewTransition(() => applyTheme(next));
+});
+
+const settingsModal = document.getElementById('settings-modal');
+let _settingsOpenedAt = 0;
+function openSettings(e) {
+  e.stopPropagation(); e.preventDefault();
+  _settingsOpenedAt = Date.now();
+  haptic('light'); soundClick();
+  settingsModal.classList.add('open');
+}
+document.getElementById('settings-btn').addEventListener('pointerup', openSettings);
+document.getElementById('settings-btn').addEventListener('click', e => e.stopPropagation());
+settingsModal.addEventListener('click', e => { if (e.target === settingsModal) settingsModal.classList.remove('open'); });
+
+function refreshSettingsUI() {
+  document.getElementById('set-sound').classList.toggle('on', SETTINGS.sound);
+  document.getElementById('set-haptic').classList.toggle('on', SETTINGS.haptic);
+  document.getElementById('set-tgtheme').classList.toggle('on', SETTINGS.tgTheme);
+  document.getElementById('set-autotheme').classList.toggle('on', SETTINGS.autoTheme);
+  document.getElementById('set-compact').classList.toggle('on', SETTINGS.compact);
+}
+refreshSettingsUI();
+
+document.getElementById('set-sound').addEventListener('click', () => { SETTINGS.sound = !SETTINGS.sound; saveSettings(SETTINGS); refreshSettingsUI(); if (SETTINGS.sound) { haptic('light'); soundClick(); } showToast('Звуки ' + (SETTINGS.sound?'вкл':'выкл'), 'info', 1200); });
+document.getElementById('set-haptic').addEventListener('click', () => { SETTINGS.haptic = !SETTINGS.haptic; saveSettings(SETTINGS); refreshSettingsUI(); showToast('Вибрация ' + (SETTINGS.haptic?'вкл':'выкл'), 'info', 1200); });
+document.getElementById('set-tgtheme').addEventListener('click', () => { SETTINGS.tgTheme = !SETTINGS.tgTheme; saveSettings(SETTINGS); refreshSettingsUI(); if (SETTINGS.tgTheme) applyTgTheme(); showToast('Тема TG ' + (SETTINGS.tgTheme?'вкл':'выкл'), 'info', 1200); });
+document.getElementById('set-autotheme').addEventListener('click', () => { SETTINGS.autoTheme = !SETTINGS.autoTheme; saveSettings(SETTINGS); refreshSettingsUI(); if (SETTINGS.autoTheme) applyAutoTheme(); showToast('Авто-тема ' + (SETTINGS.autoTheme?'вкл':'выкл'), 'info', 1200); });
+document.getElementById('set-compact').addEventListener('click', () => { SETTINGS.compact = !SETTINGS.compact; saveSettings(SETTINGS); applyCompact(SETTINGS.compact); refreshSettingsUI(); showToast('Компактный ' + (SETTINGS.compact?'вкл':'выкл'), 'info', 1200); });
+document.getElementById('set-clear-cache').addEventListener('click', () => {
+  if (confirm('Очистить кэш?')) {
+    const t = localStorage.getItem('steam_theme'); const s = localStorage.getItem(SETTINGS_KEY);
+    localStorage.clear(); indexedDB.deleteDatabase(IDB_NAME); _imgCache.clear();
+    if (t) localStorage.setItem('steam_theme', t);
+    if (s) localStorage.setItem(SETTINGS_KEY, s);
+    showToast('Кэш очищен', 'success');
+  }
+});
+document.getElementById('set-clear-history').addEventListener('click', () => {
+  localStorage.removeItem('steam_history'); localStorage.removeItem('steam_last_id');
+  renderHistory(); showToast('История сброшена', 'success');
+});
+
+const avatarModal = document.getElementById('avatar-modal');
+avatarModal.addEventListener('click', e => { if (e.target === avatarModal) avatarModal.classList.remove('open'); });
+const badgeModal = document.getElementById('badge-modal');
+badgeModal.addEventListener('click', e => { if (e.target === badgeModal) badgeModal.classList.remove('open'); });
+function openBadgeModal(b) {
+  haptic('light'); soundClick();
+  const c = document.getElementById('badge-modal-content');
+  const tierColor = {grey:'#888', green:'#2ecc71', blue:'#3498db', purple:'#9b59b6', gold:'#f39c12'}[b.tier] || '#888';
+  const tierName = {grey:'Обычный', green:'Необычный', blue:'Редкий', purple:'Эпический', gold:'Легендарный'}[b.tier] || '—';
+  c.innerHTML = `<div style="text-align:center">
+    <div style="width:110px;height:110px;margin:0 auto 16px;border-radius:20px;background:linear-gradient(135deg,${tierColor},rgba(0,0,0,.4));display:flex;align-items:center;justify-content:center;font-size:3em;color:#fff;border:3px solid ${tierColor};box-shadow:0 0 30px ${tierColor}80">🎖️</div>
+    <div style="font-size:1.3em;font-weight:800;margin-bottom:8px">Значок #${b.badgeid}</div>
+    <div style="display:inline-block;padding:4px 14px;border-radius:12px;background:${tierColor};color:#fff;font-size:.85em;font-weight:700;margin-bottom:16px">${tierName}</div>
+    <div style="text-align:left;max-width:280px;margin:0 auto">
+      <div class="game-row"><span class="game-name">Уровень</span><span class="game-hours">${b.level}</span></div>
+      <div class="game-row"><span class="game-name">XP</span><span class="game-hours">${b.xp.toLocaleString('ru')}</span></div>
+      <div class="game-row"><span class="game-name">Редкость</span><span class="game-hours">${b.scarcity > 0 ? b.scarcity + '%' : '—'}</span></div>
+    </div>
+  </div>`;
+  badgeModal.classList.add('open');
+}
+
+const steamidRow = document.getElementById('steamid-row');
+steamidRow.addEventListener('click', () => {
+  const id = document.getElementById('steamid-text').textContent;
+  if (!id || id === '—') return;
+  haptic('medium');
+  navigator.clipboard.writeText(id).then(() => {
+    showToast('SteamID скопирован', 'success', 1500); soundSuccess();
+    document.getElementById('steamid-copy-icon').textContent = '✅';
+    setTimeout(() => { document.getElementById('steamid-copy-icon').textContent = '📋'; }, 1500);
+  }).catch(() => showToast('Ошибка', 'error'));
+});
+
+function attachLongPress(el, text) {
+  let t = null;
+  el.addEventListener('touchstart', () => { t = setTimeout(() => { haptic('medium'); navigator.clipboard.writeText(text).then(() => showToast('Скопировано: ' + text.slice(0,30), 'success', 1500)).catch(()=>{}); }, 600); }, {passive:true});
+  el.addEventListener('touchend', () => clearTimeout(t), {passive:true});
+  el.addEventListener('touchmove', () => clearTimeout(t), {passive:true});
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+
+const breadcrumbsEl = document.getElementById('breadcrumbs');
+function renderBreadcrumbs(path) {
+  if (!path || path.length === 0) { breadcrumbsEl.classList.remove('visible'); return; }
+  breadcrumbsEl.innerHTML = path.map((p, i) => {
+    const isLast = i === path.length - 1;
+    return `<span class="bc-item ${isLast ? 'current' : ''}">${escapeHtml(p)}</span>` + (isLast ? '' : '<span class="bc-sep">›</span>');
+  }).join('');
+  breadcrumbsEl.classList.add('visible');
+}
+let _breadcrumbPath = [];
+
+const HISTORY_KEY = 'steam_history';
+const FAV_KEY = 'steam_favorites';
+const COLLAPSED_KEY = 'steam_collapsed';
+function getHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch(e) { return []; } }
+function getFavorites() { try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch(e) { return []; } }
+function getCollapsed() { try { return JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '{}'); } catch(e) { return {}; } }
+function setCollapsed(o) { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(o)); }
+
+function addToHistory(id) {
+  let h = getHistory().filter(x => x !== id); h.unshift(id); h = h.slice(0, 10);
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); renderHistory();
+}
+function renderHistory() {
+  const h = getHistory(); const row = document.getElementById('history-row');
+  if (h.length === 0) { row.classList.add('hidden'); return; }
+  row.classList.remove('hidden'); row.innerHTML = '';
+  h.forEach(id => {
+    const chip = document.createElement('div'); chip.className = 'history-chip';
+    chip.textContent = id.length > 12 ? id.slice(0,8) + '...' + id.slice(-3) : id;
+    chip.addEventListener('click', () => { haptic('light'); soundClick(); input.value = id; loadBtn.click(); });
+    row.appendChild(chip);
+  });
+}
+function renderFavorites() {
+  const f = getFavorites(); const row = document.getElementById('fav-row');
+  if (f.length === 0) { row.classList.add('hidden'); return; }
+  row.classList.remove('hidden'); row.innerHTML = '';
+  f.forEach(fav => {
+    const chip = document.createElement('div'); chip.className = 'fav-chip';
+    chip.innerHTML = `⭐ ${escapeHtml(fav.name)} <span class="remove">×</span>`;
+    chip.addEventListener('click', e => {
+      if (e.target.classList.contains('remove')) { e.stopPropagation(); haptic('medium'); soundClick();
+        localStorage.setItem(FAV_KEY, JSON.stringify(getFavorites().filter(x => x.id !== fav.id)));
+        renderFavorites(); return; }
+      haptic('light'); soundClick(); input.value = fav.id; loadBtn.click();
+    });
+    row.appendChild(chip);
+  });
+}
+
+const input = document.getElementById('steam-input');
+const loadBtn = document.getElementById('load-btn');
+const favBtn = document.getElementById('fav-btn');
+const errorEl = document.getElementById('error');
+const loadingEl = document.getElementById('loading');
+const resultEl = document.getElementById('result');
+const compareCard = document.getElementById('compare-card');
+const backBtn = document.getElementById('back-btn');
+const tabbar = document.getElementById('tabbar');
+
+const profileStack = []; let currentLoadedId = null;
+
+backBtn.addEventListener('click', () => {
+  if (profileStack.length === 0) return;
+  haptic('medium'); soundClick();
+  const prev = profileStack.pop(); currentLoadedId = prev;
+  backBtn.classList.toggle('visible', profileStack.length > 0);
+  _breadcrumbPath = _breadcrumbPath.slice(0, -1); renderBreadcrumbs(_breadcrumbPath);
+  loadProfile(prev, false, true);
+});
+
+const lastId = localStorage.getItem('steam_last_id');
+if (lastId) input.value = lastId;
+renderHistory(); renderFavorites();
+
+document.querySelectorAll('.tabbar-item').forEach(item => {
+  item.addEventListener('click', () => {
+    haptic('light'); soundClick();
+    if (item.dataset.top === '1') { window.scrollTo({top:0, behavior:'smooth'}); return; }
+    const el = document.getElementById(item.dataset.target);
+    if (el) {
+      el.scrollIntoView({behavior:'smooth', block:'start'});
+      document.querySelectorAll('.tabbar-item').forEach(t => t.classList.remove('active'));
+      item.classList.add('active'); setTimeout(() => item.classList.remove('active'), 1200);
+    }
+  });
+});
+
+let swX = null, swY = null, swM = false;
+document.addEventListener('touchstart', e => { swX = e.touches[0].clientX; swY = e.touches[0].clientY; swM = false; }, {passive:true});
+document.addEventListener('touchmove', e => {
+  if (swX === null) return;
+  const dx = e.touches[0].clientX - swX; const dy = e.touches[0].clientY - swY;
+  if (!swM && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) swM = true;
+}, {passive:true});
+document.addEventListener('touchend', e => {
+  if (!swM) { swX = null; return; }
+  const dx = e.changedTouches[0].clientX - swX;
+  const tabs = [{id:'top', top:true}, {id:'card-top-games'}, {id:'card-friends'}, {id:'card-plats'}, {id:'card-badges'}];
+  let cur = 0; let md = Infinity;
+  tabs.forEach((t, i) => {
+    let el; if (t.top) el = document.querySelector('.container'); else el = document.getElementById(t.id);
+    if (!el) return;
+    const r = el.getBoundingClientRect(); const d = Math.abs(r.top - 40);
+    if (d < md) { md = d; cur = i; }
+  });
+  let next = cur;
+  if (dx < -60) next = Math.min(tabs.length - 1, cur + 1);
+  else if (dx > 60) next = Math.max(0, cur - 1);
+  if (next !== cur) {
+    haptic('light');
+    const t = tabs[next];
+    if (t.top) window.scrollTo({top:0, behavior:'smooth'});
+    else { const el = document.getElementById(t.id); if (el) el.scrollIntoView({behavior:'smooth', block:'start'}); }
+  }
+  swX = null;
+}, {passive:true});
+
+const collapsedState = getCollapsed();
+document.querySelectorAll('.section-title').forEach(t => {
+  const card = t.parentElement; const key = card.dataset.section;
+  if (key && collapsedState[key]) card.classList.add('collapsed');
+  t.addEventListener('click', () => {
+    haptic('light'); soundClick(); card.classList.toggle('collapsed');
+    if (key) { collapsedState[key] = card.classList.contains('collapsed'); setCollapsed(collapsedState); }
+  });
+});
+
+let tsStart = 0, pulling = false;
+const pullIndicator = document.getElementById('pull-indicator');
+document.addEventListener('touchstart', e => { if (window.scrollY === 0) { tsStart = e.touches[0].clientY; pulling = true; } }, {passive:true});
+document.addEventListener('touchmove', e => {
+  if (!pulling) return;
+  const dy = e.touches[0].clientY - tsStart;
+  if (dy > 60 && window.scrollY === 0) { pullIndicator.classList.add('active'); pullIndicator.textContent = '↑ Отпусти для обновления'; }
+}, {passive:true});
+document.addEventListener('touchend', () => {
+  if (pullIndicator.classList.contains('active')) {
+    pullIndicator.classList.remove('active'); haptic('medium'); soundClick();
+    if (input.value.trim()) loadBtn.click();
+  }
+  pulling = false;
+});
+
+function showError(msg) { errorEl.textContent = msg; errorEl.classList.remove('hidden'); showToast(msg, 'error', 4000); }
+function hideError() { errorEl.classList.add('hidden'); }
+
+function animateNumber(el, target, suffix = '') {
+  const dur = 700; const st = performance.now(); const isF = target % 1 !== 0;
+  function u(now) {
+    const p = Math.min((now - st) / dur, 1); const e = 1 - Math.pow(1 - p, 3); const c = target * e;
+    el.textContent = (isF ? c.toLocaleString('ru', {minimumFractionDigits:1, maximumFractionDigits:1}) : Math.round(c).toLocaleString('ru')) + suffix;
+    if (p < 1) requestAnimationFrame(u);
+  }
+  requestAnimationFrame(u);
+}
+
+function setStatNow(el, value, suffix = '') {
+  el.textContent = (typeof value === 'number' ? value.toLocaleString('ru') : value) + suffix;
+}
+
+async function callApi(ep, body) {
+  const r = await fetch(ep, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || d.detail || 'Ошибка');
+  return d;
+}
+
+function memberSinceText(tc) {
+  if (!tc) return null;
+  const ts = tc * 1000; const d = new Date(ts);
+  const y = Math.floor((Date.now() - ts) / (365.25 * 86400 * 1000));
+  const m = ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
+  return `🎂 С ${d.getDate()} ${m[d.getMonth()]} ${d.getFullYear()} • ${y} ${yearsWord(y)}`;
+}
+function yearsWord(n) {
+  const m = n % 100, k = n % 10;
+  if (m >= 11 && m <= 14) return 'лет';
+  if (k === 1) return 'год';
+  if (k >= 2 && k <= 4) return 'года';
+  return 'лет';
+}
+function onlineText(state, game) {
+  if (game) return {text:'В игре: ' + game, cls:'in-game'};
+  if (state === 1) return {text:'В сети', cls:''};
+  if (state === 2) return {text:'Занят', cls:''};
+  if (state === 3) return {text:'Отошёл', cls:''};
+  if (state === 4) return {text:'Спит', cls:'offline'};
+  return {text:'Оффлайн', cls:'offline'};
+}
+
+function setStep(step) {
+  const order = ['profile','games','ach','prices']; const idx = order.indexOf(step);
+  document.querySelectorAll('.load-step').forEach(el => {
+    const s = el.dataset.step;
+    el.classList.remove('active','done');
+    if (s === step) el.classList.add('active');
+    if (order.indexOf(s) < idx) el.classList.add('done');
+  });
+}
+function setStepDone(step) {
+  const el = document.querySelector(`.load-step[data-step="${step}"]`);
+  if (el) { el.classList.remove('active'); el.classList.add('done'); }
+}
+
+let _lastGamesData = null, _currentSort = 'hours', _gamesShownAll = false;
+function renderGamesList() {
+  if (!_lastGamesData) return;
+  const c = document.getElementById('top-games'); const games = [..._lastGamesData];
+  if (_currentSort === 'name') games.sort((a,b) => a.name.localeCompare(b.name,'ru'));
+  else if (_currentSort === 'appid') games.sort((a,b) => (a.appid||0) - (b.appid||0));
+  else games.sort((a,b) => b.hours - a.hours);
+  const limit = _gamesShownAll ? 10 : 3;
+  const html = games.slice(0, limit).map((g,i) => {
+    const img = g.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg` : '';
+    return `<div class="game-row with-img" style="animation-delay:${i*0.05}s">
+      <span class="game-name" data-copy="${escapeHtml(g.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : ''}${escapeHtml(g.name)}</span>
+      <span class="game-hours">${g.hours} ч</span></div>`;
+  }).join('');
+  morphTo(c, html);
+  setTimeout(() => { c.querySelectorAll('.game-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
+  const btn = document.getElementById('show-all-games');
+  if (games.length > 3 && !_gamesShownAll) { btn.classList.remove('hidden'); btn.textContent = `Показать все ${Math.min(games.length,10)} →`; }
+  else btn.classList.add('hidden');
+}
+document.getElementById('show-all-games').addEventListener('click', () => { haptic('light'); soundClick(); _gamesShownAll = true; renderGamesList(); });
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    haptic('light'); soundClick();
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active'); _currentSort = btn.dataset.sort; renderGamesList();
+  });
+});
+
+document.getElementById('refresh-btn')?.addEventListener('click', function() {
+  haptic('medium'); soundClick();
+  const id = window.currentSteamId; if (!id) return;
+  this.textContent = '⏳ Обновляю...';
+  loadProfile(id, false, false).finally(() => { this.textContent = '🔄 Обновить данные'; });
+});
+
+async function initFriendButtons() {
+  if (!window.currentSteamId) return;
+  try {
+    const s = await callApi('/api/my_watch_status', {initData: tg?.initData || '', steam_id: window.currentSteamId});
+    updateFwBtn('fw-online-btn', s.fw_online);
+    updateFwBtn('fw-games-btn', s.fw_games);
+    updateFwBtn('fw-ach-btn', s.fw_ach);
+  } catch(e) {}
+}
+function updateFwBtn(id, on) {
+  const btn = document.getElementById(id); if (!btn) return;
+  btn.style.background = on ? 'linear-gradient(135deg,#2ecc71,#27ae60)' : 'var(--input-bg)';
+  btn.style.color = on ? '#fff' : 'var(--text)';
+}
+async function toggleFw(which) {
+  haptic('medium'); soundClick();
+  if (!window.currentSteamId) return;
+  try {
+    const s = await callApi('/api/my_watch_status', {initData: tg?.initData || '', steam_id: window.currentSteamId});
+    await callApi('/api/friend_watch', {
+      initData: tg?.initData || '', steam_id: window.currentSteamId,
+      watch_online: which === 'fw_online' ? !s.fw_online : s.fw_online,
+      watch_games: which === 'fw_games' ? !s.fw_games : s.fw_games,
+      watch_ach: which === 'fw_ach' ? !s.fw_ach : s.fw_ach,
+    });
+    showToast('Готово', 'success', 1200); hapticNotify('success');
+    initFriendButtons();
+  } catch(e) { showToast('Ошибка: ' + e.message, 'error'); }
+}
+document.getElementById('fw-online-btn').addEventListener('click', () => toggleFw('fw_online'));
+document.getElementById('fw-games-btn').addEventListener('click', () => toggleFw('fw_games'));
+document.getElementById('fw-ach-btn').addEventListener('click', () => toggleFw('fw_ach'));
+
+document.getElementById('export-csv').addEventListener('click', async () => {
+  haptic('medium'); soundClick();
+  try {
+    const resp = await fetch('/api/export/csv', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({steam_id: window.currentSteamId})});
+    const blob = await resp.blob(); const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = `steam_${window.currentSteamId}.csv`; a.click();
+    showToast('CSV скачан', 'success');
+  } catch(e) { showToast('Ошибка', 'error'); }
+});
+document.getElementById('export-json').addEventListener('click', async () => {
+  haptic('medium'); soundClick();
+  try {
+    const resp = await fetch('/api/export/json', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({steam_id: window.currentSteamId})});
+    const blob = await resp.blob(); const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = `steam_${window.currentSteamId}.json`; a.click();
+    showToast('JSON скачан', 'success');
+  } catch(e) { showToast('Ошибка', 'error'); }
+});
+
+async function loadProfile(raw, pushToStack = true, slideIn = false) {
+  if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
+  haptic('medium'); hideError(); clearLazy(); _gamesShownAll = false;
+  withViewTransition(() => { resultEl.classList.add('hidden'); compareCard.classList.add('hidden'); });
+  tabbar.classList.remove('visible'); loadingEl.classList.remove('hidden'); loadBtn.disabled = true;
+
+  const prog = document.getElementById('top-progress');
+  prog.classList.remove('done'); prog.style.width = '0%';
+  let pv = 0; const pi = setInterval(() => { pv += Math.random()*15; if (pv > 90) pv = 90; prog.style.width = pv + '%'; }, 300);
+
+  const timerEl = document.getElementById('load-timer');
+  const timerTime = document.getElementById('load-timer-time');
+  let elapsed = 0;
+  timerEl.classList.add('show'); timerTime.textContent = '0:00'; setStep('profile');
+  const ti = setInterval(() => { elapsed++; timerTime.textContent = `${Math.floor(elapsed/60)}:${String(elapsed%60).padStart(2,'0')}`; }, 1000);
+
+  if (pushToStack && currentLoadedId && currentLoadedId !== raw) {
+    profileStack.push(currentLoadedId); backBtn.classList.add('visible');
+  }
+
+  const avatarWrap = document.getElementById('avatar-wrap');
+  avatarWrap.innerHTML = '<img id="avatar" src="" alt="" class="hidden-img">';
+  avatarWrap.classList.add('shimmer');
+  const avatarImg = document.getElementById('avatar');
+
+  setStatNow(document.getElementById('stat-games'), 0);
+  setStatNow(document.getElementById('stat-hours'), 0);
+  setStatNow(document.getElementById('stat-2weeks'), 0, ' ч');
+  setStatNow(document.getElementById('stat-ach'), 0);
+
+  document.getElementById('profile-price').classList.add('hidden');
+  document.getElementById('member-since').classList.add('hidden');
+  document.getElementById('steamid-row').classList.add('hidden');
+  document.getElementById('vac-badge').style.display = 'none';
+  document.getElementById('online-status').className = 'online-status offline';
+  document.getElementById('online-status').innerHTML = '<span class="dot"></span><span>Загрузка...</span>';
+
+  ['badges-content','shelf-content','goals-content','friends-content','top-games','recent-content',
+   'friends-top-content','inventory-content','wishlist-content','cs2-stats-content','rarity-content',
+   'rare-list','genres-content','history-content'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = '<div class="skeleton"></div>'; });
+  document.getElementById('plats-list').innerHTML = '<div class="progress-bar"></div>';
+  document.getElementById('plat-info').textContent = '';
+  document.getElementById('qr-box').innerHTML = '<div class="skeleton" style="width:200px;height:200px;margin:10px auto"></div>';
+  document.getElementById('show-all-games').classList.add('hidden');
+  document.getElementById('common-content').innerHTML = '';
+  _lastGamesData = null;
+
+  try {
+    const profile = await callApi('/api/profile', {steam_id: raw, initData: tg?.initData || ''});
+    const sid = profile.steam_id;
+    window.currentSteamId = sid; window.currentNickname = profile.nickname;
+    window.currentAvatar = profile.avatar; window.currentProfileUrl = profile.profile_url;
+    currentLoadedId = sid;
+    localStorage.setItem('steam_last_id', raw); addToHistory(raw);
+
+    if (pushToStack && _breadcrumbPath.length > 0) _breadcrumbPath.push(profile.nickname);
+    else _breadcrumbPath = [profile.nickname];
+    renderBreadcrumbs(_breadcrumbPath);
+
+    if (profile.avatar) {
+      const cu = await cachedImgSrc(profile.avatar);
+      avatarImg.onload = () => { avatarWrap.classList.remove('shimmer'); avatarImg.classList.remove('hidden-img'); };
+      avatarImg.onerror = () => { avatarWrap.classList.remove('shimmer'); avatarWrap.innerHTML = '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>'; };
+      avatarImg.src = cu; cacheImg(profile.avatar);
+      avatarWrap.onclick = () => {
+        haptic('light'); soundClick();
+        document.getElementById('avatar-modal-img').src = profile.avatar;
+        document.getElementById('avatar-modal-name').textContent = profile.nickname;
+        document.getElementById('avatar-modal-link').href = profile.profile_url || '#';
+        avatarModal.classList.add('open');
+      };
+    } else {
+      avatarWrap.classList.remove('shimmer');
+      avatarWrap.innerHTML = '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>';
+      avatarWrap.onclick = null;
+    }
+
+    typewriter(document.getElementById('nickname'), profile.nickname, 35);
+    document.getElementById('country').textContent = '🌍 ' + profile.country;
+
+    const os = onlineText(profile.status || 0, profile.game_extrainfo || '');
+    const osEl = document.getElementById('online-status');
+    osEl.className = 'online-status ' + os.cls;
+    osEl.innerHTML = `<span class="dot"></span><span>${escapeHtml(os.text)}</span>`;
+
+    document.getElementById('steamid-text').textContent = sid;
+    document.getElementById('steamid-row').classList.remove('hidden');
+
+    const ms = memberSinceText(profile.timecreated);
+    const msEl = document.getElementById('member-since');
+    if (ms) { msEl.textContent = ms; msEl.classList.remove('hidden'); } else msEl.classList.add('hidden');
+
+    const vac = document.getElementById('vac-badge');
+    vac.style.display = 'inline-block';
+    if (profile.vac_banned) { vac.textContent = '⚠️ VAC-БАН (' + profile.vac_count + ')'; vac.className = 'vac-badge banned'; }
+    else if (profile.game_bans > 0) { vac.textContent = '⚠️ Game-баны: ' + profile.game_bans; vac.className = 'vac-badge banned'; }
+    else { vac.textContent = '✅ VAC: НЕТ'; vac.className = 'vac-badge clean'; }
+
+    document.getElementById('open-steam-btn').href = profile.profile_url || '#';
+    document.getElementById('qr-box').innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(profile.profile_url)}" alt="QR"><div class="qr-url">${escapeHtml(profile.profile_url)}</div>`;
+
+    animateNumber(document.getElementById('stat-games'), profile.games_count || 0);
+    animateNumber(document.getElementById('stat-hours'), Math.round(profile.hours_total || 0));
+    animateNumber(document.getElementById('stat-2weeks'), profile.hours_2weeks || 0, ' ч');
+
+    withViewTransition(() => { resultEl.classList.remove('hidden'); compareCard.classList.remove('hidden'); });
+    tabbar.classList.add('visible');
+    loadingEl.classList.add('hidden'); loadBtn.disabled = false;
+    hapticNotify('success'); soundSuccess();
+    showToast(`Профиль ${profile.nickname} загружен`, 'success', 2000);
+
+    const pCard = document.getElementById('profile-card');
+    pCard.classList.remove('flip-in','slide-in'); void pCard.offsetWidth;
+    pCard.classList.add(slideIn ? 'slide-in' : 'flip-in');
+
+    setStepDone('profile'); setStep('games');
+
+    clearInterval(pi); clearInterval(ti); prog.style.width = '100%'; timerTime.textContent = '✅';
+    setTimeout(() => { prog.classList.add('done'); timerEl.classList.remove('show'); }, 2500);
+
+    const wv = document.getElementById('watch-vac-btn');
+    const wa = document.getElementById('watch-ach-btn');
+    const wi = document.getElementById('watch-info');
+    let sv = profile.watch_vac || false, sa = profile.watch_ach || false;
+    function updateWB() {
+      wv.textContent = '🛡 VAC: ' + (sv ? 'вкл ✅' : 'выкл');
+      wa.textContent = '🏆 Достижения: ' + (sa ? 'вкл ✅' : 'выкл');
+      wv.style.background = sv ? 'linear-gradient(135deg,#2ecc71,#27ae60)' : 'var(--input-bg)';
+      wa.style.background = sa ? 'linear-gradient(135deg,#2ecc71,#27ae60)' : 'var(--input-bg)';
+      wv.style.color = 'white'; wa.style.color = 'white';
+      wi.textContent = (sv || sa) ? '🔔 Активно: ' + [sv?'🛡 VAC':null, sa?'🏆 Ачивки':null].filter(Boolean).join(', ') : '';
+    }
+    updateWB();
+    async function sub(v, a) {
+      try { await callApi('/api/subscribe', {initData: tg?.initData||'', steam_id: sid, watch_vac: v, watch_ach: a}); hapticNotify('success'); soundSuccess(); }
+      catch(e) { showError('Не удалось: ' + e.message); soundError(); }
+    }
+    wv.onclick = async () => { haptic('medium'); soundClick(); sv = !sv; updateWB(); await sub(sv, sa); };
+    wa.onclick = async () => { haptic('medium'); soundClick(); sa = !sa; updateWB(); await sub(sv, sa); };
+
+    initFriendButtons();
+
+    document.getElementById('share-btn').onclick = () => {
+      haptic('medium'); soundClick();
+      const u = profile.profile_url; const t = `${profile.nickname} — Steam Stats`;
+      if (tg?.openTelegramLink) tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(u)}&text=${encodeURIComponent(t)}`);
+      else navigator.clipboard.writeText(u).then(() => showToast('Скопировано', 'success'));
+    };
+
+    setStep('prices');
+    async function loadPrices(retry = 0) {
+      try {
+        const p = await callApi('/api/prices', {steam_id: sid});
+        const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
+        document.getElementById('pp-value').textContent = Math.round(p.total_rub).toLocaleString('ru') + ' ₽';
+        let s = `Проверено ${p.checked} игр`;
+        if (p.hint) s = '⚠️ ' + p.hint;
+        else s += ` • платных ${p.priced} • бесплатных ${p.free}`;
+        document.getElementById('pp-sub').textContent = s;
+        setStepDone('prices');
+      } catch(e) {
+        if (retry < 2) { setTimeout(() => loadPrices(retry + 1), 2000); return; }
+        const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
+        document.getElementById('pp-value').textContent = '—';
+        document.getElementById('pp-sub').textContent = 'Не удалось. Нажми «Обновить»';
+        setStepDone('prices');
+      }
+    }
+    loadPrices();
+
+    registerLazy('badges-content', () => {
+      callApi('/api/badges', {steam_id: sid}).then(b => {
+        const c = document.getElementById('badges-content');
+        if (!b.level && (!b.badges || b.badges.length === 0)) { morphTo(c, emptyState('Значки скрыты', '', 'lock')); return; }
+        const r = 28, circ = 2 * Math.PI * r, off = circ * (1 - (b.progress||0)/100);
+        let h = `<div class="badges-summary">
+          <div class="badge-level-ring">
+            <svg width="70" height="70" viewBox="0 0 70 70">
+              <circle class="bg" cx="35" cy="35" r="${r}"></circle>
+              <circle class="fg" cx="35" cy="35" r="${r}" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" data-offset="${off}"></circle>
+            </svg>
+            <div class="badge-level-text">${b.level}</div>
+          </div>
+          <div class="badge-info">
+            <div class="bi-title">Уровень Steam</div>
+            <div class="bi-xp">XP: ${(b.xp||0).toLocaleString('ru')} • до след.: ${Math.max(0, b.xp_needed - b.xp_in_level).toLocaleString('ru')}</div>
+            <div class="bi-bar"><div style="width:0%" data-w="${b.progress||0}"></div></div>
+            <div style="font-size:.72em;color:var(--text-muted);margin-top:4px">Значков: <b>${b.badges_count}</b> • Всего XP: ${(b.total_xp||0).toLocaleString('ru')}</div>
+          </div>
+        </div>`;
+        if (b.badges?.length) {
+          h += `<div class="badge-grid">`;
+          b.badges.forEach((bg,i) => {
+            h += `<div class="steam-badge" data-badge="${i}" data-tier="${bg.tier}" style="animation-delay:${i*0.02}s">
+              <div class="steam-badge-id">#${bg.badgeid}</div>
+              <div class="steam-badge-lvl">${bg.level}</div>
+              <div class="steam-badge-icon">🎖️</div>
+              <div class="steam-badge-xp">${bg.xp.toLocaleString('ru')} XP</div>
+            </div>`;
+          });
+          h += `</div>`;
         }
+        morphTo(c, h);
+        setTimeout(() => {
+          const ring = c.querySelector('.badge-level-ring .fg'); if (ring) ring.style.strokeDashoffset = ring.dataset.offset;
+          const bar = c.querySelector('.badge-info .bi-bar > div'); if (bar) bar.style.width = bar.dataset.w + '%';
+          c.querySelectorAll('.steam-badge[data-badge]').forEach(t => t.addEventListener('click', () => openBadgeModal(b.badges[parseInt(t.dataset.badge)])));
+        }, 100);
+      }).catch(e => morphTo(document.getElementById('badges-content'), emptyState('Значки недоступны', e.message, 'lock')));
+    });
 
-        function clearLazy() {
-            lazyLoaders.clear();
-            document.querySelectorAll('.card').forEach(c => lazyObserver.unobserve(c));
-        }
-
-        let audioCtx = null;
-        function initAudio() {
-            if (!audioCtx) {
-                try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){}
-            }
-        }
-        function playSound(freq = 800, dur = 0.06, vol = 0.15) {
-            try {
-                initAudio();
-                if (!audioCtx) return;
-                const osc = audioCtx.createOscillator();
-                const gain = audioCtx.createGain();
-                osc.connect(gain); gain.connect(audioCtx.destination);
-                osc.frequency.value = freq;
-                osc.type = 'sine';
-                gain.gain.setValueAtTime(vol, audioCtx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
-                osc.start();
-                osc.stop(audioCtx.currentTime + dur);
-            } catch(e) {}
-        }
-        function soundClick() { playSound(900, 0.05, 0.12); }
-        function soundSuccess() { playSound(1200, 0.12, 0.15); setTimeout(() => playSound(1600, 0.1, 0.12), 80); }
-        function soundError() { playSound(300, 0.2, 0.18); }
-
-        function haptic(t='light') { try { tg?.HapticFeedback?.impactOccurred(t); } catch(e){} }
-        function hapticNotify(t='success') { try { tg?.HapticFeedback?.notificationOccurred(t); } catch(e){} }
-
-        function attachRipple(el) {
-            el.addEventListener('click', function(e) {
-                const rect = this.getBoundingClientRect();
-                const r = document.createElement('span');
-                const size = Math.max(rect.width, rect.height);
-                r.className = 'ripple';
-                r.style.width = r.style.height = size + 'px';
-                r.style.left = (e.clientX - rect.left - size/2) + 'px';
-                r.style.top = (e.clientY - rect.top - size/2) + 'px';
-                this.appendChild(r);
-                setTimeout(() => r.remove(), 600);
-            });
-        }
-        document.querySelectorAll('button').forEach(attachRipple);
-
-        const THEME_ICONS = { dark: '🌙', light: '☀️', cyberpunk: '🟣', matrix: '🟢', ocean: '🌊', red: '🔴' };
-
-        function applyTheme(theme) {
-            document.documentElement.setAttribute('data-theme', theme);
-            localStorage.setItem('steam_theme', theme);
-            document.getElementById('theme-toggle').textContent = THEME_ICONS[theme] || '🌙';
-            document.querySelectorAll('.theme-menu-item').forEach(item => {
-                item.classList.toggle('active', item.dataset.theme === theme);
-            });
-        }
-
-        const savedTheme = localStorage.getItem('steam_theme') || 'dark';
-        applyTheme(savedTheme);
-
-        const themeMenu = document.getElementById('theme-menu');
-        document.getElementById('theme-picker').addEventListener('click', e => {
-            e.stopPropagation();
-            haptic('light'); soundClick();
-            themeMenu.classList.toggle('open');
+    registerLazy('shelf-content', () => {
+      callApi('/api/achievements', {steam_id: sid}).then(a => {
+        const c = document.getElementById('shelf-content');
+        animateNumber(document.getElementById('stat-ach'), a.total_achievements);
+        if (!a.list?.length) { morphTo(c, emptyState('Полка пуста', 'Получи платину', 'ghost')); return; }
+        let h = '';
+        a.list.slice(0, 5).forEach((p,i) => {
+          const img = p.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${p.appid}/header.jpg` : '';
+          h += `<div class="game-row with-img" style="animation-delay:${i*0.05}s">
+            <span class="game-name" data-copy="${escapeHtml(p.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : '<span style="font-size:1.5em;margin-right:8px">💎</span>'}${escapeHtml(p.name)}</span>
+            <span class="game-hours">${p.achieved}/${p.total} 💎</span></div>`;
         });
-        themeMenu.addEventListener('click', e => e.stopPropagation());
-        document.addEventListener('click', () => themeMenu.classList.remove('open'));
+        morphTo(c, h);
+        setTimeout(() => { c.querySelectorAll('.game-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
+      }).catch(() => morphTo(document.getElementById('shelf-content'), emptyState('Ошибка', '', 'ghost')));
+    });
 
-        document.querySelectorAll('.theme-menu-item').forEach(item => {
-            item.addEventListener('click', () => {
-                haptic('medium'); soundClick();
-                applyTheme(item.dataset.theme);
-                themeMenu.classList.remove('open');
-            });
+    registerLazy('goals-content', () => {
+      callApi('/api/goals', {steam_id: sid}).then(g => {
+        const c = document.getElementById('goals-content');
+        if (!g.goals?.length) { morphTo(c, emptyState('Все выполнено!', 'Отличная работа!', 'ghost')); return; }
+        let h = '';
+        g.goals.forEach((goal,i) => {
+          const pct = goal.target > 0 ? Math.min(100, Math.round(goal.current / goal.target * 100)) : 0;
+          h += `<div class="goal-row" style="animation-delay:${i*0.05}s">
+            <div class="goal-icon">${goal.icon}</div>
+            <div class="goal-content">
+              <div class="goal-title">${escapeHtml(goal.title)}</div>
+              <div class="goal-hint">${escapeHtml(goal.hint)}</div>
+              <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
+              <div class="goal-progress">${goal.current} ${goal.unit}</div>
+            </div></div>`;
         });
+        morphTo(c, h);
+      }).catch(e => morphTo(document.getElementById('goals-content'), emptyState('Не удалось', e.message, 'lock')));
+    });
 
-        document.getElementById('theme-toggle').addEventListener('click', () => {
-            haptic('medium'); soundClick();
-            const cur = document.documentElement.getAttribute('data-theme');
-            const next = cur === 'light' ? 'dark' : 'light';
-            applyTheme(next);
+    registerLazy('recent-content', () => {
+      callApi('/api/games', {steam_id: sid}).then(g => {
+        const c = document.getElementById('recent-content');
+        const rec = (g.top || []).filter(x => x.hours_2weeks > 0).sort((a,b) => b.hours_2weeks - a.hours_2weeks);
+        if (rec.length === 0) { morphTo(c, emptyState('Не играл за 2 недели', '', 'ghost')); return; }
+        let h = '';
+        rec.slice(0, 10).forEach((gg,i) => {
+          const img = gg.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${gg.appid}/header.jpg` : '';
+          h += `<div class="game-row with-img" style="animation-delay:${i*0.05}s">
+            <span class="game-name" data-copy="${escapeHtml(gg.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : ''}${escapeHtml(gg.name)}</span>
+            <span class="game-hours">${gg.hours_2weeks} ч</span></div>`;
         });
+        morphTo(c, h);
+        setTimeout(() => { c.querySelectorAll('.game-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
+      }).catch(e => morphTo(document.getElementById('recent-content'), emptyState('Ошибка', e.message, 'ghost')));
+    });
 
-        const HISTORY_KEY = 'steam_history';
-        const FAV_KEY = 'steam_favorites';
-        function getHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch(e){ return []; } }
-        function getFavorites() { try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch(e){ return []; } }
+    registerLazy('genres-content', () => {
+      callApi('/api/genres', {steam_id: sid}).then(g => {
+        const c = document.getElementById('genres-content');
+        if (!g.genres?.length) { morphTo(c, emptyState('Жанры недоступны', '', 'ghost')); return; }
+        const max = g.genres[0].hours || 1;
+        let h = '';
+        g.genres.forEach((gn,i) => {
+          const pct = Math.min(100, gn.hours / max * 100);
+          h += `<div class="goal-row" style="animation-delay:${i*0.03}s">
+            <div class="goal-content"><div class="goal-title">${escapeHtml(gn.genre)}</div>
+            <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
+            <div class="goal-progress">${gn.games} игр • ${gn.hours} ч</div></div></div>`;
+        });
+        morphTo(c, h);
+      }).catch(e => morphTo(document.getElementById('genres-content'), emptyState('Ошибка', e.message, 'ghost')));
+    });
 
-        function addToHistory(id) {
-            let h = getHistory().filter(x => x !== id);
-            h.unshift(id); h = h.slice(0, 5);
-            localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
-            renderHistory();
+    registerLazy('history-content', () => {
+      callApi('/api/history', {steam_id: sid}).then(h => {
+        const c = document.getElementById('history-content');
+        if (h.hint && (!h.snapshots || h.snapshots.length === 0)) { morphTo(c, emptyState('История пуста', h.hint, 'ghost')); return; }
+        let html = '';
+        if (h.diff) {
+          const fmt = n => n > 0 ? `+${n}` : (n < 0 ? `${n}` : '0');
+          const col = n => n > 0 ? 'var(--success)' : (n < 0 ? 'var(--danger)' : 'var(--text-muted)');
+          html += `<div class="info-line">📅 За ${h.diff.days} дней:</div>`;
+          html += `<div class="game-row"><span class="game-name">🎮 Игр</span><span class="game-hours" style="color:${col(h.diff.games)}">${fmt(h.diff.games)}</span></div>`;
+          html += `<div class="game-row"><span class="game-name">⏱️ Часов</span><span class="game-hours" style="color:${col(h.diff.hours)}">${fmt(h.diff.hours)}</span></div>`;
+          html += `<div class="game-row"><span class="game-name">🏆 Ачивок</span><span class="game-hours" style="color:${col(h.diff.ach)}">${fmt(h.diff.ach)}</span></div>`;
+          html += `<div class="game-row"><span class="game-name">💎 Платин</span><span class="game-hours" style="color:${col(h.diff.plats)}">${fmt(h.diff.plats)}</span></div>`;
+        } else html = '<div class="info-line">История собирается. Заходи через неделю.</div>';
+        morphTo(c, html);
+      }).catch(e => morphTo(document.getElementById('history-content'), emptyState('Ошибка', e.message, 'ghost')));
+    });
+
+    registerLazy('friends-content', () => {
+      callApi('/api/friends', {steam_id: sid}).then(f => {
+        const c = document.getElementById('friends-content');
+        if (!f.total || f.total === 0) { morphTo(c, emptyState('Друзья недоступны', f.hint || 'Скрыто или пусто', 'lock')); return; }
+        c.innerHTML = `<div class="friend-categories">
+          <div class="friend-cat playing"><div class="friend-cat-value">${f.in_game_count}</div><div class="friend-cat-label">🎮 В игре</div></div>
+          <div class="friend-cat online"><div class="friend-cat-value">${f.online_count}</div><div class="friend-cat-label">🟢 В сети</div></div>
+          <div class="friend-cat offline"><div class="friend-cat-value">${f.offline_count}</div><div class="friend-cat-label">⚫ Оффлайн</div></div>
+        </div>
+        <div class="info-line" style="padding:0 0 10px">Всего: ${f.total}</div>
+        <input type="text" class="friend-search" id="friend-search" placeholder="🔍 Поиск...">
+        <div id="friend-list-container"></div>`;
+        function render(filter = '') {
+          filter = filter.toLowerCase(); let h = '';
+          const fg = (f.in_game||[]).filter(x => x.name.toLowerCase().includes(filter));
+          const fo = (f.online||[]).filter(x => x.name.toLowerCase().includes(filter));
+          const ff = (f.offline||[]).filter(x => x.name.toLowerCase().includes(filter));
+          const row = (fr, gm='') => {
+            const av = fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}" loading="lazy">` : '<div class="friend-avatar"></div>';
+            return `<div class="friend-row" data-sid="${escapeHtml(fr.steam_id||'')}"><div class="friend-name">${av}${escapeHtml(fr.name)}</div>${gm ? `<div class="friend-game">🎮 ${escapeHtml(gm)}</div>` : ''}<div class="friend-arrow">→</div></div>`;
+          };
+          if (fg.length) { h += `<div class="friend-section-header playing"><span class="dot"></span>Играют (${fg.length})</div>`; fg.slice(0,50).forEach(x => h += row(x, x.game)); }
+          if (fo.length) { h += `<div class="friend-section-header online"><span class="dot"></span>В сети (${fo.length})</div>`; fo.slice(0,50).forEach(x => h += row(x)); }
+          if (ff.length) { h += `<div class="friend-section-header offline"><span class="dot"></span>Оффлайн (${ff.length})</div>`; ff.slice(0,30).forEach(x => h += row(x)); }
+          if (!h) h = emptyState('Никого', '', 'ghost');
+          document.getElementById('friend-list-container').innerHTML = h;
+          document.querySelectorAll('#friend-list-container .friend-row').forEach(r => r.addEventListener('click', () => {
+            const s = r.dataset.sid; if (!s) return;
+            haptic('medium'); soundClick(); input.value = s; loadProfile(s, true, true);
+          }));
         }
-        function renderHistory() {
-            const h = getHistory();
-            const row = document.getElementById('history-row');
-            if (h.length === 0) { row.classList.add('hidden'); return; }
-            row.classList.remove('hidden'); row.innerHTML = '';
-            h.forEach(id => {
-                const chip = document.createElement('div');
-                chip.className = 'history-chip';
-                chip.textContent = id.length > 12 ? id.slice(0,8) + '...' + id.slice(-3) : id;
-                chip.addEventListener('click', () => { haptic('light'); soundClick(); input.value = id; loadBtn.click(); });
-                row.appendChild(chip);
-            });
-        }
-        function renderFavorites() {
-            const f = getFavorites();
-            const row = document.getElementById('fav-row');
-            if (f.length === 0) { row.classList.add('hidden'); return; }
-            row.classList.remove('hidden'); row.innerHTML = '';
-            f.forEach(fav => {
-                const chip = document.createElement('div');
-                chip.className = 'fav-chip';
-                chip.innerHTML = `⭐ ${escapeHtml(fav.name)} <span class="remove">×</span>`;
-                chip.addEventListener('click', e => {
-                    if (e.target.classList.contains('remove')) {
-                        e.stopPropagation(); haptic('medium'); soundClick();
-                        localStorage.setItem(FAV_KEY, JSON.stringify(getFavorites().filter(x => x.id !== fav.id)));
-                        renderFavorites();
-                        return;
-                    }
-                    haptic('light'); soundClick();
-                    input.value = fav.id; loadBtn.click();
-                });
-                row.appendChild(chip);
-            });
-        }
+        render();
+        const si = document.getElementById('friend-search');
+        if (si) si.addEventListener('input', debounce(e => render(e.target.value), 300));
+      }).catch(e => morphTo(document.getElementById('friends-content'), emptyState('Друзья недоступны', e.message, 'lock')));
+    });
 
-        const input = document.getElementById('steam-input');
-        const loadBtn = document.getElementById('load-btn');
-        const favBtn = document.getElementById('fav-btn');
-        const errorEl = document.getElementById('error');
-        const loadingEl = document.getElementById('loading');
-        const resultEl = document.getElementById('result');
-        const compareCard = document.getElementById('compare-card');
-        const backBtn = document.getElementById('back-btn');
+    registerLazy('top-games', () => {
+      callApi('/api/games', {steam_id: sid}).then(g => {
+        setStepDone('games'); setStep('ach');
+        _lastGamesData = g.top || []; renderGamesList();
+        const cv = document.getElementById('hours-chart');
+        if (cv) loadChartJS().then(() => {
+          if (window._hoursChart) window._hoursChart.destroy();
+          const t10 = (g.top || []).slice(0,10);
+          const st = getComputedStyle(document.documentElement);
+          const ac = st.getPropertyValue('--accent').trim() || '#e94560';
+          const tx = st.getPropertyValue('--text-dim').trim() || '#a0a0b0';
+          window._hoursChart = new Chart(cv, {
+            type:'bar',
+            data:{labels:t10.map(x => x.name.length > 20 ? x.name.slice(0,20)+'…' : x.name),
+                  datasets:[{label:'Часы', data:t10.map(x => x.hours), backgroundColor:ac+'B3', borderColor:ac, borderWidth:2, borderRadius:6}]},
+            options:{responsive:true, maintainAspectRatio:false, animation:{duration:1000, easing:'easeOutQuart'},
+                     plugins:{legend:{display:false}},
+                     scales:{y:{beginAtZero:true, ticks:{color:tx}, grid:{color:'rgba(160,160,176,0.15)'}},
+                             x:{ticks:{color:tx, font:{size:9}}, grid:{display:false}}}}
+          });
+        }).catch(() => {});
+      }).catch(e => { morphTo(document.getElementById('top-games'), emptyState('Ошибка загрузки игр', e.message, 'ghost')); setStepDone('games'); });
+    });
 
-        const profileStack = [];
-        let currentLoadedId = null;
-
-        backBtn.addEventListener('click', () => {
-            if (profileStack.length === 0) return;
-            haptic('medium'); soundClick();
-            const prev = profileStack.pop();
-            currentLoadedId = prev;
-            backBtn.classList.toggle('visible', profileStack.length > 0);
-            loadProfile(prev, false);
+    registerLazy('friends-top-content', () => {
+      callApi('/api/friends_top', {steam_id: sid}).then(r => {
+        const c = document.getElementById('friends-top-content');
+        if (!r.top?.length) { morphTo(c, emptyState('Нет данных', '', 'lock')); return; }
+        let h = '';
+        r.top.forEach((f,i) => {
+          const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i+1}.`;
+          h += `<div class="friend-row" data-sid="${f.steam_id}" style="animation-delay:${i*0.05}s;cursor:pointer">
+            <div class="friend-name"><span style="min-width:32px;font-weight:700;color:var(--warning)">${medal}</span>${f.avatar ? `<img class="friend-avatar" src="${escapeHtml(f.avatar)}" loading="lazy">` : ''}${escapeHtml(f.nickname)}</div>
+            <div class="game-hours">${Math.round(f.hours).toLocaleString('ru')} ч</div></div>`;
         });
+        morphTo(c, h);
+        setTimeout(() => { c.querySelectorAll('.friend-row[data-sid]').forEach(r => r.addEventListener('click', () => {
+          const s = r.dataset.sid; if (!s) return;
+          haptic('medium'); soundClick(); input.value = s; loadProfile(s, true, true);
+        })); }, 100);
+      }).catch(e => morphTo(document.getElementById('friends-top-content'), emptyState('Ошибка', e.message, 'ghost')));
+    });
 
-        const lastId = localStorage.getItem('steam_last_id');
-        if (lastId) input.value = lastId;
-        renderHistory();
-        renderFavorites();
-
-        document.querySelectorAll('.section-title').forEach(t => {
-            t.addEventListener('click', () => {
-                haptic('light'); soundClick();
-                t.parentElement.classList.toggle('collapsed');
-            });
+    registerLazy('inventory-content', () => {
+      callApi('/api/inventory', {steam_id: sid}).then(inv => {
+        const c = document.getElementById('inventory-content');
+        if (!inv.top?.length) { morphTo(c, emptyState('Инвентарь пуст', inv.hint || 'Скрыт или пусто', 'lock')); return; }
+        let h = `<div class="info-line">📦 Предметов: <b>${inv.total_count}</b></div>
+          <div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 ${Math.round(inv.total_rub).toLocaleString('ru')} ₽</div>`;
+        inv.top.forEach((it,i) => {
+          const ic = it.icon ? `https://community.cloudflare.steamstatic.com/economy/image/${it.icon}/64fx64f` : '';
+          h += `<div class="inv-row" style="animation-delay:${i*0.03}s">${ic ? `<img class="inv-icon" src="${ic}" loading="lazy">` : ''}<span class="inv-name" data-copy="${escapeHtml(it.name)}">${escapeHtml(it.name)}${it.amount > 1 ? ` ×${it.amount}` : ''}</span><span class="inv-price">${Math.round(it.total).toLocaleString('ru')} ₽</span></div>`;
         });
+        morphTo(c, h);
+        setTimeout(() => { c.querySelectorAll('.inv-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
+      }).catch(e => morphTo(document.getElementById('inventory-content'), emptyState('Недоступно', e.message, 'lock')));
+    });
 
-        let touchStart = 0, pulling = false;
-        const pullIndicator = document.getElementById('pull-indicator');
-        document.addEventListener('touchstart', e => {
-            if (window.scrollY === 0) { touchStart = e.touches[0].clientY; pulling = true; }
-        }, { passive: true });
-        document.addEventListener('touchmove', e => {
-            if (!pulling) return;
-            const dy = e.touches[0].clientY - touchStart;
-            if (dy > 60 && window.scrollY === 0) {
-                pullIndicator.classList.add('active');
-                pullIndicator.textContent = '↑ Отпусти для обновления';
-            }
-        }, { passive: true });
-        document.addEventListener('touchend', () => {
-            if (pullIndicator.classList.contains('active')) {
-                pullIndicator.classList.remove('active');
-                haptic('medium'); soundClick();
-                if (input.value.trim()) loadBtn.click();
-            }
-            pulling = false;
+    registerLazy('wishlist-content', () => {
+      callApi('/api/wishlist', {steam_id: sid}).then(w => {
+        const c = document.getElementById('wishlist-content');
+        if (!w.items?.length) { morphTo(c, emptyState('Wishlist пуст', w.hint || 'Скрыт или пусто', 'lock')); return; }
+        let h = `<div class="info-line">🌐 Всего: <b>${w.count}</b> игр</div>`;
+        if (w.total_rub > 0) h += `<div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 Топ-${w.shown}: ${Math.round(w.total_rub).toLocaleString('ru')} ₽</div>`;
+        h += '<div style="margin-top:10px"></div>';
+        w.items.forEach((it,i) => {
+          let pt = '—'; let bd = '';
+          if (it.is_free) pt = '🆓 Бесплатно';
+          else if (it.price > 0) pt = Math.round(it.price).toLocaleString('ru') + ' ₽';
+          if (it.discount_percent > 0) bd = `<span style="background:linear-gradient(135deg,#2ecc71,#27ae60);color:#fff;font-size:.7em;font-weight:700;padding:2px 6px;border-radius:6px;margin-right:6px">-${it.discount_percent}%</span>`;
+          h += `<div class="wl-row" style="animation-delay:${i*0.03}s"><span class="wl-name" data-copy="${escapeHtml(it.name)}">${bd}${escapeHtml(it.name)}</span><span class="wl-price">${pt}</span></div>`;
         });
+        morphTo(c, h);
+        setTimeout(() => { c.querySelectorAll('.wl-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
+      }).catch(e => morphTo(document.getElementById('wishlist-content'), emptyState('Недоступно', e.message, 'lock')));
+    });
 
-        function showError(msg) { errorEl.textContent = msg; errorEl.classList.remove('hidden'); }
-        function hideError() { errorEl.classList.add('hidden'); }
-
-        function animateNumber(el, target, suffix = '') {
-            const duration = 800;
-            const startTime = performance.now();
-            const isFloat = target % 1 !== 0;
-            function update(now) {
-                const p = Math.min((now - startTime) / duration, 1);
-                const eased = 1 - Math.pow(1 - p, 3);
-                const cur = target * eased;
-                el.textContent = (isFloat
-                    ? cur.toLocaleString('ru', {minimumFractionDigits: 1, maximumFractionDigits: 1})
-                    : Math.round(cur).toLocaleString('ru')) + suffix;
-                if (p < 1) requestAnimationFrame(update);
-            }
-            requestAnimationFrame(update);
-        }
-
-        async function callApi(endpoint, body) {
-            const r = await fetch(endpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
-            });
-            const data = await r.json();
-            if (!r.ok) throw new Error(data.error || data.detail || 'Ошибка');
-            return data;
-        }
-
-        function escapeHtml(s) {
-            return String(s).replace(/[&<>"']/g, c => ({
-                '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-            })[c]);
-        }
-
-        async function loadProfile(raw, pushToStack = true) {
-            if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
-
-            haptic('medium');
-            hideError();
-            clearLazy();
-            resultEl.classList.add('hidden');
-            compareCard.classList.add('hidden');
-            loadingEl.classList.remove('hidden');
-            loadBtn.disabled = true;
-
-            const prog = document.getElementById('top-progress');
-            prog.classList.remove('done');
-            prog.style.width = '0%';
-            let progVal = 0;
-            const progInterval = setInterval(() => {
-                progVal += Math.random() * 15;
-                if (progVal > 90) progVal = 90;
-                prog.style.width = progVal + '%';
-            }, 300);
-
-            const timerEl = document.getElementById('load-timer');
-            const timerTime = document.getElementById('load-timer-time');
-            const timerLabel = document.getElementById('load-timer-label');
-            let elapsed = 0;
-            timerEl.classList.add('show');
-            timerTime.textContent = '0:00';
-            timerLabel.textContent = 'загрузка профиля...';
-            const timerInterval = setInterval(() => {
-                elapsed++;
-                const min = Math.floor(elapsed / 60);
-                const sec = elapsed % 60;
-                timerTime.textContent = `${min}:${sec.toString().padStart(2, '0')}`;
-            }, 1000);
-
-            if (pushToStack && currentLoadedId && currentLoadedId !== raw) {
-                profileStack.push(currentLoadedId);
-                backBtn.classList.add('visible');
-            }
-
-            const avatarWrap = document.getElementById('avatar-wrap');
-            avatarWrap.innerHTML = '<img id="avatar" src="" alt="" class="hidden-img">';
-            const avatarImg = document.getElementById('avatar');
-            avatarWrap.classList.remove('loaded');
-
-            document.getElementById('profile-price').classList.add('hidden');
-            document.getElementById('goals-content').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('friends-content').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('top-games').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('friends-top-content').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('inventory-content').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('wishlist-content').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('cs2-stats-content').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('rarity-content').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('wrapped-content').innerHTML = '';
-            document.getElementById('plats-list').innerHTML = '<div class="progress-bar"></div><div class="info-line">⏳ Загружаю статистику параллельно...</div>';
-            document.getElementById('plat-info').textContent = '';
-            document.getElementById('rare-list').innerHTML = '<div class="skeleton"></div>';
-            document.getElementById('qr-box').innerHTML = '<div class="skeleton" style="width:200px;height:200px;margin:10px auto"></div>';
-            document.getElementById('stat-ach').textContent = '—';
-            document.getElementById('vac-badge').classList.add('hidden');
-
-            try {
-                const profile = await callApi('/api/profile', { steam_id: raw, initData: tg?.initData || '' });
-                const currentSteamId = profile.steam_id;
-                window.currentSteamId = currentSteamId;
-                window.currentNickname = profile.nickname;
-                currentLoadedId = currentSteamId;
-
-                localStorage.setItem('steam_last_id', raw);
-                addToHistory(raw);
-
-                if (profile.avatar) {
-                    avatarImg.onload = () => {
-                        avatarWrap.classList.add('loaded');
-                        avatarImg.classList.remove('hidden-img');
-                    };
-                    avatarImg.onerror = () => {
-                        avatarWrap.classList.add('loaded');
-                        avatarWrap.innerHTML = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>`;
-                    };
-                    avatarImg.src = profile.avatar;
-                } else {
-                    avatarWrap.classList.add('loaded');
-                    avatarWrap.innerHTML = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>`;
-                }
-
-                document.getElementById('nickname').textContent = profile.nickname;
-                document.getElementById('country').textContent = '🌍 ' + profile.country;
-
-                const vac = document.getElementById('vac-badge');
-                vac.classList.remove('hidden');
-                if (profile.vac_banned) {
-                    vac.textContent = '⚠️ VAC-БАН (' + profile.vac_count + ')';
-                    vac.className = 'vac-badge banned';
-                } else if (profile.game_bans > 0) {
-                    vac.textContent = '⚠️ Game-баны: ' + profile.game_bans;
-                    vac.className = 'vac-badge banned';
-                } else {
-                    vac.textContent = '✅ VAC: НЕТ';
-                    vac.className = 'vac-badge clean';
-                }
-
-                const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(profile.profile_url)}`;
-                document.getElementById('qr-box').innerHTML = `
-                    <img src="${qrUrl}" alt="QR">
-                    <div class="qr-url">${escapeHtml(profile.profile_url)}</div>
-                `;
-
-                resultEl.classList.remove('hidden');
-                compareCard.classList.remove('hidden');
-                loadingEl.classList.add('hidden');
-                loadBtn.disabled = false;
-                hapticNotify('success'); soundSuccess();
-
-                clearInterval(progInterval);
-                clearInterval(timerInterval);
-                prog.style.width = '100%';
-                timerLabel.textContent = `профиль за ${elapsed} сек`;
-                timerTime.textContent = '✅';
-                timerEl.style.borderColor = 'var(--success)';
-                setTimeout(() => {
-                    prog.classList.add('done');
-                    timerEl.classList.remove('show');
-                    timerEl.style.borderColor = '';
-                }, 2500);
-
-                const wVacBtn = document.getElementById('watch-vac-btn');
-                const wAchBtn = document.getElementById('watch-ach-btn');
-                const wInfo = document.getElementById('watch-info');
-                let subVac = profile.watch_vac || false;
-                let subAch = profile.watch_ach || false;
-
-                function updateWatchButtons() {
-                    wVacBtn.textContent = '🛡 VAC: ' + (subVac ? 'вкл ✅' : 'выкл');
-                    wAchBtn.textContent = '🏆 Достижения: ' + (subAch ? 'вкл ✅' : 'выкл');
-                    wVacBtn.style.background = subVac ? 'linear-gradient(135deg,#2ecc71,#27ae60)' : 'var(--input-bg)';
-                    wAchBtn.style.background = subAch ? 'linear-gradient(135deg,#2ecc71,#27ae60)' : 'var(--input-bg)';
-                    wVacBtn.style.color = 'white';
-                    wAchBtn.style.color = 'white';
-                    if (subVac || subAch) {
-                        const parts = [];
-                        if (subVac) parts.push('🛡 VAC');
-                        if (subAch) parts.push('🏆 Достижения');
-                        wInfo.textContent = '🔔 Активные уведомления: ' + parts.join(', ');
-                    } else {
-                        wInfo.textContent = '';
-                    }
-                }
-                updateWatchButtons();
-
-                async function subscribe(vac, ach) {
-                    try {
-                        await callApi('/api/subscribe', {
-                            initData: tg?.initData || '',
-                            steam_id: currentSteamId,
-                            watch_vac: vac, watch_ach: ach,
-                        });
-                        hapticNotify('success'); soundSuccess();
-                    } catch (e) {
-                        showError('Не удалось подписаться: ' + e.message);
-                        soundError();
-                    }
-                }
-                wVacBtn.onclick = async () => { haptic('medium'); soundClick(); subVac = !subVac; updateWatchButtons(); await subscribe(subVac, subAch); };
-                wAchBtn.onclick = async () => { haptic('medium'); soundClick(); subAch = !subAch; updateWatchButtons(); await subscribe(subVac, subAch); };
-
-                const shareBtn = document.getElementById('share-btn');
-                if (shareBtn) {
-                    shareBtn.onclick = () => {
-                        haptic('medium'); soundClick();
-                        const url = profile.profile_url;
-                        const text = `${profile.nickname} — Steam Stats`;
-                        if (tg?.openTelegramLink) {
-                            tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
-                        } else {
-                            navigator.clipboard.writeText(url).then(() => {
-                                shareBtn.textContent = '✅ Ссылка скопирована!';
-                                setTimeout(() => shareBtn.textContent = '📤 Поделиться профилем', 2000);
-                            });
-                        }
-                    };
-                }
-
-                // Цены — сразу
-                callApi('/api/prices', { steam_id: currentSteamId }).then(p => {
-                    const pp = document.getElementById('profile-price');
-                    pp.classList.remove('hidden');
-                    document.getElementById('pp-value').textContent =
-                        Math.round(p.total_rub).toLocaleString('ru') + ' ₽';
-                    let sub = `Проверено ${p.checked} игр`;
-                    if (p.hint) sub = '⚠️ ' + p.hint;
-                    else sub += ` • платных ${p.priced} • бесплатных ${p.free}`;
-                    document.getElementById('pp-sub').textContent = sub;
-                }).catch(() => {
-                    const pp = document.getElementById('profile-price');
-                    pp.classList.remove('hidden');
-                    document.getElementById('pp-value').textContent = '—';
-                    document.getElementById('pp-sub').textContent = 'Не удалось получить цены';
-                });
-
-                // ============================================================
-                // 🦥 ЛЕНИВЫЕ ЗАГРУЗЧИКИ
-                // ============================================================
-
-                registerLazy('goals-content', () => {
-                    callApi('/api/goals', { steam_id: currentSteamId }).then(g => {
-                        const c = document.getElementById('goals-content');
-                        if (!g.goals || g.goals.length === 0) {
-                            c.innerHTML = '<div class="info-line">Все цели выполнены! 🎉</div>';
-                            return;
-                        }
-                        c.innerHTML = '';
-                        g.goals.forEach((goal, i) => {
-                            const percent = goal.target > 0 ? Math.min(100, Math.round(goal.current / goal.target * 100)) : 0;
-                            const row = document.createElement('div');
-                            row.className = 'goal-row';
-                            row.style.animationDelay = (i * 0.05) + 's';
-                            row.innerHTML = `
-                                <div class="goal-icon">${goal.icon}</div>
-                                <div class="goal-content">
-                                    <div class="goal-title">${escapeHtml(goal.title)}</div>
-                                    <div class="goal-hint">${escapeHtml(goal.hint)}</div>
-                                    <div class="goal-bar"><div class="goal-bar-fill" style="width: ${percent}%"></div></div>
-                                    <div class="goal-progress">${goal.current} ${goal.unit}</div>
-                                </div>
-                            `;
-                            c.appendChild(row);
-                        });
-                    }).catch(() => {
-                        document.getElementById('goals-content').innerHTML = '<div class="info-line">Ошибка</div>';
-                    });
-                });
-
-                registerLazy('friends-content', () => {
-                    callApi('/api/friends', { steam_id: currentSteamId }).then(f => {
-                        const c = document.getElementById('friends-content');
-                        c.innerHTML = `
-                            <div class="friend-categories">
-                                <div class="friend-cat playing"><div class="friend-cat-value">${f.in_game_count}</div><div class="friend-cat-label">🎮 В игре</div></div>
-                                <div class="friend-cat online"><div class="friend-cat-value">${f.online_count}</div><div class="friend-cat-label">🟢 В сети</div></div>
-                                <div class="friend-cat offline"><div class="friend-cat-value">${f.offline_count}</div><div class="friend-cat-label">⚫ Оффлайн</div></div>
-                            </div>
-                            <div class="info-line" style="padding:0 0 10px">Всего: ${f.total} • нажми на друга</div>
-                            <input type="text" class="friend-search" id="friend-search" placeholder="🔍 Поиск друга...">
-                            <div id="friend-list-container"></div>
-                        `;
-                        function renderFriends(filter = '') {
-                            filter = filter.trim().toLowerCase();
-                            let h = '';
-                            const fg = f.in_game.filter(x => x.name.toLowerCase().includes(filter));
-                            const fo = f.online.filter(x => x.name.toLowerCase().includes(filter));
-                            const ff = f.offline.filter(x => x.name.toLowerCase().includes(filter));
-                            const rowHtml = (fr, game = '') => {
-                                const avatar = fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}">` : `<div class="friend-avatar"></div>`;
-                                return `<div class="friend-row" data-sid="${escapeHtml(fr.steam_id || '')}">
-                                    <div class="friend-name">${avatar}${escapeHtml(fr.name)}</div>
-                                    ${game ? `<div class="friend-game">🎮 ${escapeHtml(game)}</div>` : ''}
-                                    <div class="friend-arrow">→</div>
-                                </div>`;
-                            };
-                            if (fg.length) {
-                                h += `<div class="friend-section-header playing"><span class="dot"></span>Играют (${fg.length})</div>`;
-                                fg.slice(0, 50).forEach(fr => h += rowHtml(fr, fr.game));
-                            }
-                            if (fo.length) {
-                                h += `<div class="friend-section-header online"><span class="dot"></span>В сети (${fo.length})</div>`;
-                                fo.slice(0, 50).forEach(fr => h += rowHtml(fr));
-                            }
-                            if (ff.length) {
-                                h += `<div class="friend-section-header offline"><span class="dot"></span>Оффлайн (${ff.length})</div>`;
-                                ff.slice(0, 30).forEach(fr => h += rowHtml(fr));
-                            }
-                            if (!h) h = '<div class="info-line">Никого не найдено</div>';
-                            document.getElementById('friend-list-container').innerHTML = h;
-                            document.querySelectorAll('#friend-list-container .friend-row').forEach(row => {
-                                row.addEventListener('click', () => {
-                                    const sid = row.dataset.sid;
-                                    if (!sid) return;
-                                    haptic('medium'); soundClick();
-                                    input.value = sid; loadProfile(sid, true);
-                                });
-                            });
-                        }
-                        renderFriends();
-                        document.getElementById('friend-search')?.addEventListener('input', e => renderFriends(e.target.value));
-                    }).catch(() => {
-                        document.getElementById('friends-content').innerHTML = '<div class="info-line">Друзья скрыты</div>';
-                    });
-                });
-
-                registerLazy('top-games', () => {
-                    callApi('/api/games', { steam_id: currentSteamId }).then(g => {
-                        animateNumber(document.getElementById('stat-games'), g.total);
-                        animateNumber(document.getElementById('stat-hours'), Math.round(g.hours_total));
-                        animateNumber(document.getElementById('stat-2weeks'), g.hours_2weeks, ' ч');
-                        const c = document.getElementById('top-games');
-                        c.innerHTML = '';
-                        g.top.slice(0, 10).forEach((gg, i) => {
-                            const row = document.createElement('div');
-                            row.className = 'game-row with-img';
-                            row.style.animationDelay = (i * 0.05) + 's';
-                            const img = gg.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${gg.appid}/header.jpg` : '';
-                            row.innerHTML = `
-                                <span class="game-name">
-                                    ${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : ''}
-                                    ${escapeHtml(gg.name)}
-                                </span>
-                                <span class="game-hours">${gg.hours} ч</span>
-                            `;
-                            c.appendChild(row);
-                        });
-
-                        const canvas = document.getElementById('hours-chart');
-                        if (canvas && window.Chart) {
-                            if (window._hoursChart) window._hoursChart.destroy();
-                            const top10 = g.top.slice(0, 10);
-                            const style = getComputedStyle(document.documentElement);
-                            const accentColor = style.getPropertyValue('--accent').trim() || '#e94560';
-                            const textColor = style.getPropertyValue('--text-dim').trim() || '#a0a0b0';
-                            window._hoursChart = new Chart(canvas, {
-                                type: 'bar',
-                                data: {
-                                    labels: top10.map(x => x.name.length > 20 ? x.name.slice(0,20)+'…' : x.name),
-                                    datasets: [{
-                                        label: 'Часы',
-                                        data: top10.map(x => x.hours),
-                                        backgroundColor: accentColor + 'B3',
-                                        borderColor: accentColor,
-                                        borderWidth: 2, borderRadius: 6,
-                                    }]
-                                },
-                                options: {
-                                    responsive: true, maintainAspectRatio: false,
-                                    animation: { duration: 1200, easing: 'easeOutQuart' },
-                                    plugins: { legend: { display: false } },
-                                    scales: {
-                                        y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: 'rgba(160,160,176,0.15)' } },
-                                        x: { ticks: { color: textColor, font: { size: 9 } }, grid: { display: false } }
-                                    }
-                                }
-                            });
-                        }
-                    }).catch(() => {
-                        document.getElementById('top-games').innerHTML = '<div class="info-line">Ошибка</div>';
-                    });
-                });
-
-                registerLazy('friends-top-content', () => {
-                    callApi('/api/friends_top', { steam_id: currentSteamId }).then(r => {
-                        const c = document.getElementById('friends-top-content');
-                        if (!r.top || r.top.length === 0) { c.innerHTML = '<div class="info-line">Нет данных</div>'; return; }
-                        c.innerHTML = '';
-                        r.top.forEach((f, i) => {
-                            const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i+1}.`;
-                            const row = document.createElement('div');
-                            row.className = 'friend-row';
-                            row.style.cursor = 'pointer';
-                            row.dataset.sid = f.steam_id;
-                            row.style.animationDelay = (i * 0.05) + 's';
-                            row.innerHTML = `
-                                <div class="friend-name">
-                                    <span style="min-width:32px;font-weight:700;color:var(--warning)">${medal}</span>
-                                    ${f.avatar ? `<img class="friend-avatar" src="${escapeHtml(f.avatar)}">` : ''}
-                                    ${escapeHtml(f.nickname)}
-                                </div>
-                                <div class="game-hours">${Math.round(f.hours).toLocaleString('ru')} ч</div>
-                            `;
-                            row.addEventListener('click', () => {
-                                haptic('medium'); soundClick();
-                                input.value = f.steam_id;
-                                loadProfile(f.steam_id, true);
-                            });
-                            c.appendChild(row);
-                        });
-                    }).catch(() => {
-                        document.getElementById('friends-top-content').innerHTML = '<div class="info-line">Ошибка</div>';
-                    });
-                });
-
-                registerLazy('inventory-content', () => {
-                    callApi('/api/inventory', { steam_id: currentSteamId }).then(inv => {
-                        const c = document.getElementById('inventory-content');
-                        if (!inv.top || inv.top.length === 0) {
-                            c.innerHTML = '<div class="info-line">Инвентарь пуст или скрыт</div>';
-                            return;
-                        }
-                        let h = `<div class="info-line">📦 Предметов: <b>${inv.total_count}</b></div>
-                                 <div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 ${Math.round(inv.total_rub).toLocaleString('ru')} ₽</div>`;
-                        inv.top.forEach((it, i) => {
-                            const iconUrl = it.icon ? `https://community.cloudflare.steamstatic.com/economy/image/${it.icon}/64fx64f` : '';
-                            h += `<div class="inv-row" style="animation-delay:${i*0.03}s">
-                                ${iconUrl ? `<img class="inv-icon" src="${iconUrl}">` : ''}
-                                <span class="inv-name">${escapeHtml(it.name)}${it.amount > 1 ? ` ×${it.amount}` : ''}</span>
-                                <span class="inv-price">${Math.round(it.total).toLocaleString('ru')} ₽</span>
-                            </div>`;
-                        });
-                        c.innerHTML = h;
-                    }).catch(() => {
-                        document.getElementById('inventory-content').innerHTML = '<div class="info-line">Инвентарь скрыт</div>';
-                    });
-                });
-
-                registerLazy('wishlist-content', () => {
-                    callApi('/api/wishlist', { steam_id: currentSteamId }).then(w => {
-                        const c = document.getElementById('wishlist-content');
-                        c.innerHTML = '';
-                        if (!w.items || w.items.length === 0) {
-                            c.innerHTML = '<div class="info-line">' + (w.hint || 'Wishlist пуст или скрыт') + '</div>';
-                            return;
-                        }
-                        let h = `<div class="info-line">🌐 Всего: <b>${w.count}</b> игр</div>`;
-                        if (w.total_rub > 0) {
-                            h += `<div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 Топ-${w.shown}: ${Math.round(w.total_rub).toLocaleString('ru')} ₽</div>`;
-                        }
-                        h += '<div style="margin-top:10px"></div>';
-                        w.items.forEach((it, i) => {
-                            let priceText = '—';
-                            if (it.is_free) priceText = '🆓 Бесплатно';
-                            else if (it.price > 0) priceText = Math.round(it.price).toLocaleString('ru') + ' ₽';
-                            h += `<div class="wl-row" style="animation-delay:${i*0.03}s">
-                                <span class="wl-name">${escapeHtml(it.name)}</span>
-                                <span class="wl-price">${priceText}</span>
-                            </div>`;
-                        });
-                        c.innerHTML = h;
-                    }).catch(() => {
-                        document.getElementById('wishlist-content').innerHTML = '<div class="info-line">⚠️ Wishlist недоступен</div>';
-                    });
-                });
-
-                registerLazy('cs2-stats-content', () => {
-                    callApi('/api/cs2_stats', { steam_id: currentSteamId }).then(s => {
-                        const c = document.getElementById('cs2-stats-content');
-                        if (!s.games || s.games.length === 0) { c.innerHTML = '<div class="info-line">Нет статистики</div>'; return; }
-                        c.innerHTML = '';
-                        s.games.forEach(game => {
-                            const block = document.createElement('div');
-                            block.style.marginBottom = '14px';
-                            let h = `<div style="font-weight:700;color:var(--warning);margin-bottom:8px">🎮 ${escapeHtml(game.name)}</div>`;
-                            game.fields.forEach(f => {
-                                const v = typeof f.value === 'number' ? f.value.toLocaleString('ru') : f.value;
-                                h += `<div class="game-row"><span class="game-name">${escapeHtml(f.label)}</span><span class="game-hours">${v}</span></div>`;
-                            });
-                            block.innerHTML = h;
-                            c.appendChild(block);
-                        });
-                    }).catch(() => {
-                        document.getElementById('cs2-stats-content').innerHTML = '<div class="info-line">Нет</div>';
-                    });
-                });
-
-                registerLazy('rarity-content', () => {
-                    callApi('/api/rarity', { steam_id: currentSteamId }).then(r => {
-                        const parts = r.rank.split(' ');
-                        const emoji = parts[0]; const label = parts.slice(1).join(' ');
-                        document.getElementById('rarity-content').innerHTML = `
-                            <div style="text-align:center;padding:12px 0">
-                                <div style="font-size:3em;margin-bottom:8px">${emoji}</div>
-                                <div style="font-size:1.4em;font-weight:700;color:var(--warning)">${escapeHtml(label)}</div>
-                                <div class="info-line" style="margin-top:10px;font-size:1em">
-                                    Топ <b style="color:var(--accent)">${r.percentile}%</b> аккаунтов Steam
-                                </div>
-                                <div style="margin-top:14px">
-                                    <div class="game-row"><span class="game-name">🎮 Игр</span><span class="game-hours">${r.games}</span></div>
-                                    <div class="game-row"><span class="game-name">⏱️ Часов</span><span class="game-hours">${Math.round(r.hours).toLocaleString('ru')}</span></div>
-                                    <div class="game-row"><span class="game-name">🏆 Достижений</span><span class="game-hours">${r.achievements}</span></div>
-                                    <div class="game-row"><span class="game-name">💎 Платин</span><span class="game-hours">${r.platinums}</span></div>
-                                </div>
-                            </div>
-                        `;
-                    }).catch(() => {
-                        document.getElementById('rarity-content').innerHTML = '<div class="info-line">Ошибка</div>';
-                    });
-                });
-
-                registerLazy('plats-list', () => {
-                    callApi('/api/achievements', { steam_id: currentSteamId }).then(a => {
-                        animateNumber(document.getElementById('stat-ach'), a.total_achievements);
-                        document.getElementById('plat-info').textContent =
-                            `Проверено ${a.scanned_games} из ${a.total_games} игр • платин: ${a.platinums}`;
-                        const list = document.getElementById('plats-list');
-                        if (a.list.length === 0) {
-                            list.innerHTML = '<div class="info-line">Платин не найдено</div>';
-                        } else {
-                            list.innerHTML = '';
-                            a.list.forEach((p, i) => {
-                                const row = document.createElement('div');
-                                row.className = 'plat-row';
-                                row.style.animationDelay = (i * 0.03) + 's';
-                                row.innerHTML = `<span class="plat-name">💎 ${escapeHtml(p.name)}</span><span class="plat-count">${p.achieved}/${p.total}</span>`;
-                                list.appendChild(row);
-                            });
-                        }
-                        const rare = document.getElementById('rare-list');
-                        if (!a.rare || a.rare.length === 0) {
-                            rare.innerHTML = '<div class="info-line">Нет данных</div>';
-                        } else {
-                            rare.innerHTML = '';
-                            a.rare.forEach((r, i) => {
-                                const row = document.createElement('div');
-                                row.className = 'rare-row';
-                                row.style.animationDelay = (i * 0.03) + 's';
-                                row.innerHTML = `${i+1}. ${escapeHtml(r.name)}<br><span class="rare-game">[${escapeHtml(r.game)}]</span><span class="rare-percent">${r.percent.toFixed(2)}%</span>`;
-                                rare.appendChild(row);
-                            });
-                        }
-                    });
-                });
-
-                const wBtn = document.getElementById('wrapped-btn');
-                wBtn.onclick = () => {
-                    haptic('medium'); soundClick();
-                    const c = document.getElementById('wrapped-content');
-                    c.innerHTML = '<div class="progress-bar"></div><div class="info-line">⏳ Генерирую карточку...</div>';
-                    wBtn.disabled = true;
-                    fetch('/api/wrapped', {
-                        method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ steam_id: currentSteamId })
-                    }).then(r => { if (!r.ok) throw new Error('Не удалось'); return r.blob(); })
-                    .then(blob => {
-                        const url = URL.createObjectURL(blob);
-                        c.innerHTML = `<img src="${url}" style="width:100%;border-radius:12px;margin-top:10px">
-                            <a href="${url}" download="wrapped_${currentSteamId}.png" style="display:block;text-align:center;margin-top:10px;color:var(--accent);text-decoration:none;font-weight:600">💾 Скачать PNG</a>`;
-                        hapticNotify('success'); soundSuccess();
-                        wBtn.disabled = false;
-                    }).catch(e => {
-                        c.innerHTML = '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
-                        wBtn.disabled = false; soundError();
-                    });
-                };
-
-            } catch (e) {
-                loadingEl.classList.add('hidden');
-                loadBtn.disabled = false;
-                showError(e.message);
-                hapticNotify('error'); soundError();
-                clearInterval(progInterval);
-                clearInterval(timerInterval);
-                prog.classList.add('done');
-                timerEl.classList.remove('show');
-                if (profileStack.length > 0) {
-                    currentLoadedId = profileStack[profileStack.length - 1];
-                }
-            }
-        }
-
-        // Исправление: кнопка запускает загрузку профиля и показывает ошибки.
-        loadBtn.addEventListener('click', async () => {
-            const raw = input.value.trim();
-            if (!raw) {
-                showError('Вставь ссылку на Steam-профиль или SteamID64.');
-                input.focus();
-                return;
-            }
-            profileStack.length = 0;
-            currentLoadedId = null;
-            backBtn.classList.remove('visible');
-            try {
-                await loadProfile(raw, false);
-            } catch (error) {
-                console.error('Ошибка загрузки Steam-профиля:', error);
-                showError(error?.message || 'Не удалось загрузить профиль. Проверь SteamID и доступность сервера.');
-            }
-        });
-
-        // Enter в поле ввода работает так же, как кнопка.
-        input.addEventListener('keydown', event => {
-            if (event.key === 'Enter') {
-                event.preventDefault();
-                loadBtn.click();
-            }
-        });
-
-        favBtn.addEventListener('click', () => {
-            const id = window.currentSteamId;
-            if (!id) { showError('Сначала загрузи профиль'); soundError(); return; }
-            haptic('medium'); soundClick();
-            const favs = getFavorites();
-            if (favs.find(x => x.id === id)) {
-                localStorage.setItem(FAV_KEY, JSON.stringify(favs.filter(x => x.id !== id)));
-            } else {
-                favs.unshift({ id, name: window.currentNickname || id });
-                localStorage.setItem(FAV_KEY, JSON.stringify(favs.slice(0, 10)));
-            }
-            renderFavorites();
-        });
-
-        document.getElementById('compare-btn').addEventListener('click', async () => {
-            const ids = [
-                window.currentSteamId,
-                document.getElementById('compare-id2').value.trim(),
-                document.getElementById('compare-id3').value.trim(),
-                document.getElementById('compare-id4').value.trim(),
-                document.getElementById('compare-id5').value.trim(),
-            ].filter(Boolean);
-            if (ids.length < 2) { showError('Введите минимум 2-й SteamID'); soundError(); return; }
-            haptic('medium'); soundClick();
-            const c = document.getElementById('compare-content');
-            c.innerHTML = '<div class="progress-bar"></div><div class="info-line">⏳ Сравниваю ' + ids.length + ' профилей...</div>';
-            try {
-                const r = await callApi('/api/compare_multi', { steam_ids: ids });
-                const profiles = r.profiles || [];
-                if (profiles.length === 0) { c.innerHTML = '<div class="info-line">Нет данных</div>'; return; }
-                let h = '<div class="compare-grid">';
-                profiles.forEach(p => {
-                    if (p.error) { h += `<div class="compare-card"><div class="compare-name">Ошибка</div></div>`; return; }
-                    const w1 = p.nickname === r.winner_games;
-                    const w2 = p.nickname === r.winner_hours;
-                    const badges = [];
-                    if (w1) badges.push('🏆 по играм');
-                    if (w2) badges.push('⏱️ по часам');
-                    h += `<div class="compare-card ${w1 || w2 ? 'compare-winner' : ''}">
-                        <img class="compare-avatar" src="${escapeHtml(p.avatar)}">
-                        <div style="flex:1;min-width:0">
-                            <div class="compare-name">${escapeHtml(p.nickname)}</div>
-                            <div class="compare-stat">🎮 Игр: <b>${p.games}</b> • ⏱️ Часов: <b>${p.hours}</b></div>
-                            <div class="compare-stat">📅 2 нед.: <b>${p.hours_2weeks}</b> • ${p.vac ? '⚠️ VAC: ЕСТЬ' : '✅ Нет'}</div>
-                            ${badges.length ? `<div style="margin-top:6px;font-size:0.8em;color:var(--success);font-weight:700">${badges.join(' • ')}</div>` : ''}
-                        </div>
-                    </div>`;
-                });
-                h += '</div>';
-                c.innerHTML = h;
-                hapticNotify('success'); soundSuccess();
-            } catch (e) {
-                c.innerHTML = '<div class="info-line">Ошибка: ' + escapeHtml(e.message) + '</div>';
-                soundError();
-            }
-        });
-
-    </script>
-</body>
-</html>
+    registerLazy('cs2-stats-content', () => {
+      callApi('/api/cs2_stats', {steam_id: sid
