@@ -282,6 +282,7 @@ class SteamAPI:
         if r.status_code == 401:
             raise Exception("Неверный API-ключ")
         if r.status_code == 403:
+            log.warning(f"⚠️ Steam 403 на {url} → {r.text[:200]}")
             raise Exception("Профиль приватный")
         r.raise_for_status()
         return r.json()
@@ -978,10 +979,10 @@ async def cmd_stop(message: Message):
 async def start_bot():
     try:
         await bot.delete_webhook(drop_pending_updates=True)
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning(f"delete_webhook: {e}")
 
-    # === Кнопка меню слева от поля ввода = WebApp ===
+    menu_ok = False
     try:
         await bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(
@@ -989,9 +990,13 @@ async def start_bot():
                 web_app=WebAppInfo(url=WEBAPP_URL),
             )
         )
-        log.info("Menu button установлена → WebApp")
+        menu_ok = True
+        log.info("✅ Menu button установлена → WebApp")
     except Exception as e:
-        log.warning(f"Не удалось установить menu button: {e}")
+        log.warning(f"⚠️ Не удалось установить menu button: {e}")
+
+    if not menu_ok:
+        log.warning("Menu button не установлена — inline-кнопка в /start всё равно работает")
 
     log.info("Бот запущен")
     await dp.start_polling(bot, allowed_updates=["message", "callback_query"])
@@ -1378,7 +1383,15 @@ async def api_subscribe(request: Request):
         if not cid:
             raise HTTPException(400, "Нет Telegram user")
         sid = await asyncio.to_thread(resolve_id, raw)
-        profile = await asyncio.to_thread(api.get_player_summary, sid)
+        try:
+            profile = await asyncio.to_thread(api.get_player_summary, sid)
+        except Exception as e:
+            if _is_private_error(e):
+                return JSONResponse(
+                    {"error": "Профиль скрыт настройками приватности Steam", "private": True},
+                    status_code=403,
+                )
+            return JSONResponse({"error": str(e)}, status_code=500)
         nick = profile.get("personaname", "—")
         bans = await asyncio.to_thread(api.get_player_bans, sid)
         vn = 1 if bans.get("VACBanned") else 0
@@ -1433,7 +1446,15 @@ async def api_friend_watch(request: Request):
         if not cid:
             raise HTTPException(400, "Нет Telegram user")
         sid = await asyncio.to_thread(resolve_id, raw)
-        profile = await asyncio.to_thread(api.get_player_summary, sid)
+        try:
+            profile = await asyncio.to_thread(api.get_player_summary, sid)
+        except Exception as e:
+            if _is_private_error(e):
+                return JSONResponse(
+                    {"error": "Профиль скрыт настройками приватности Steam", "private": True},
+                    status_code=403,
+                )
+            return JSONResponse({"error": str(e)}, status_code=500)
         nick = profile.get("personaname", "—")
         existing = db_query("SELECT * FROM friend_watch WHERE chat_id=? AND steam_id=?",
                             (cid, sid), fetch=True)
