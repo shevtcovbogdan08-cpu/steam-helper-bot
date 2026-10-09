@@ -1,7 +1,8 @@
 """
-Steam Mini App — оптимизированная версия.
-Диск-кэш, batch+individual цены, единый скан достижений, быстрый старт бота.
-Fix: wishlist с fallback по регионам ru→kz→us.
+Steam Mini App — v4.
+Фиксы: wishlist (ru→kz→us + cache v2), друзья (hint при приватности),
+достижения (скан всех игр + ретраи), Wrapped PNG (чёткий, DejaVu),
+инвентарь (3 ретрая + кэш 30 мин).
 """
 
 import asyncio
@@ -12,7 +13,7 @@ import sqlite3
 import logging
 import threading
 import json as _json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
 import requests
@@ -48,7 +49,7 @@ log = logging.getLogger("SteamMiniApp")
 
 
 # ============================================================
-# СЕССИЯ С ПУЛОМ + ДИСК-КЭШ
+# СЕССИЯ + ДИСК-КЭШ
 # ============================================================
 _session = requests.Session()
 _adapter = HTTPAdapter(pool_connections=64, pool_maxsize=64, max_retries=2)
@@ -243,6 +244,39 @@ def update_rates():
 
 
 # ============================================================
+# ШРИФТЫ
+# ============================================================
+_FONT_PATHS_BOLD = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "DejaVuSans-Bold.ttf",
+    "arialbd.ttf",
+    "Arial Bold.ttf",
+]
+_FONT_PATHS_REGULAR = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "DejaVuSans.ttf",
+    "arial.ttf",
+    "Arial.ttf",
+]
+
+
+def _load_font(size, bold=False):
+    from PIL import ImageFont
+    for p in (_FONT_PATHS_BOLD if bold else _FONT_PATHS_REGULAR):
+        try:
+            return ImageFont.truetype(p, size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+# ============================================================
 # STEAM API
 # ============================================================
 class SteamAPI:
@@ -321,9 +355,13 @@ class SteamAPI:
         try:
             data = self._get(f"{self.BASE}/ISteamUser/GetFriendList/v1/",
                              {"steamid": steamid, "relationship": "friend"})
-            return data.get("friendslist", {}).get("friends", [])
-        except Exception:
-            return []
+            friends = data.get("friendslist", {}).get("friends", [])
+            return friends, None
+        except Exception as e:
+            err = str(e).lower()
+            if "403" in err or "приватный" in err or "private" in err:
+                return [], "Список друзей скрыт настройками приватности Steam"
+            return [], "Не удалось загрузить список друзей"
 
     def get_friend_summaries(self, steamids):
         if not steamids:
@@ -340,13 +378,20 @@ class SteamAPI:
             time.sleep(0.2)
         return result
 
-    def get_player_achievements(self, steamid, appid):
-        try:
-            data = self._get(f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/",
-                             {"steamid": steamid, "appid": appid, "l": "russian"})
-            return data.get("playerstats", {}).get("achievements", [])
-        except Exception:
-            return []
+    def get_player_achievements(self, steamid, appid, retries=2):
+        for attempt in range(retries):
+            try:
+                data = self._get(f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/",
+                                 {"steamid": steamid, "appid": appid, "l": "russian"})
+                ps = data.get("playerstats", {})
+                if ps.get("success") is False:
+                    return []
+                return ps.get("achievements", [])
+            except Exception:
+                if attempt < retries - 1:
+                    time.sleep(0.5 + attempt)
+                    continue
+                return []
 
     def get_global_achievement_percentages(self, appid):
         try:
@@ -530,38 +575,54 @@ class SteamAPI:
 
         return out
 
+    # ---------------------------------------------------------
+    # ИНВЕНТАРЬ — фикс: 3 ретрая + кэш 30 мин
+    # ---------------------------------------------------------
     def get_inventory_items(self, steamid, appid=730, contextid=2):
-        try:
-            r = _session.get(
-                f"{self.COMMUNITY}/inventory/{steamid}/{appid}/{contextid}",
-                params={"l": "russian", "count": 500}, timeout=20,
-                headers=get_random_headers())
-            if r.status_code != 200:
-                return []
-            data = r.json()
-            assets = data.get("assets", [])
-            descriptions = data.get("descriptions", [])
-            if not assets or not descriptions:
-                return []
-            desc_map = {}
-            for d in descriptions:
-                key = f"{d.get('classid')}_{d.get('instanceid')}"
-                desc_map[key] = {
-                    "name": d.get("market_hash_name") or d.get("name", "Unknown"),
-                    "icon": d.get("icon_url", ""),
-                }
-            items = []
-            for a in assets:
-                key = f"{a.get('classid')}_{a.get('instanceid')}"
-                info = desc_map.get(key, {})
-                items.append({
-                    "name": info.get("name", "Unknown"),
-                    "icon": info.get("icon", ""),
-                    "amount": int(a.get("amount", 1)),
-                })
-            return items
-        except Exception:
-            return []
+        cache_key = f"inv_{steamid}_{appid}_{contextid}"
+        cached = disk_cache_get(cache_key, 30 * 60)
+        if cached is not None:
+            return cached
+
+        for attempt in range(3):
+            try:
+                r = _session.get(
+                    f"{self.COMMUNITY}/inventory/{steamid}/{appid}/{contextid}",
+                    params={"l": "russian", "count": 500}, timeout=20,
+                    headers=get_random_headers())
+                if r.status_code == 429:
+                    time.sleep(2 + attempt * 2)
+                    continue
+                if r.status_code != 200:
+                    return []
+                data = r.json()
+                assets = data.get("assets", [])
+                descriptions = data.get("descriptions", [])
+                if not assets or not descriptions:
+                    disk_cache_set(cache_key, [])
+                    return []
+                desc_map = {}
+                for d in descriptions:
+                    key = f"{d.get('classid')}_{d.get('instanceid')}"
+                    desc_map[key] = {
+                        "name": d.get("market_hash_name") or d.get("name", "Unknown"),
+                        "icon": d.get("icon_url", ""),
+                    }
+                items = []
+                for a in assets:
+                    key = f"{a.get('classid')}_{a.get('instanceid')}"
+                    info = desc_map.get(key, {})
+                    items.append({
+                        "name": info.get("name", "Unknown"),
+                        "icon": info.get("icon", ""),
+                        "amount": int(a.get("amount", 1)),
+                    })
+                disk_cache_set(cache_key, items)
+                return items
+            except Exception:
+                time.sleep(1 + attempt)
+                continue
+        return []
 
     def get_market_price_rub(self, market_hash_name, appid=730, currency=5):
         key = f"mkt_{appid}_{market_hash_name}"
@@ -607,17 +668,6 @@ def resolve_id(text: str) -> str:
     return text
 
 
-def _get_font_safe(size, bold=False):
-    from PIL import ImageFont
-    for name in (["DejaVuSans-Bold.ttf"] if bold else ["DejaVuSans.ttf"]) + \
-                 (["arialbd.ttf"] if bold else ["arial.ttf"]) + ["arial.ttf"]:
-        try:
-            return ImageFont.truetype(name, size)
-        except Exception:
-            continue
-    return ImageFont.load_default()
-
-
 # ============================================================
 # ЕДИНЫЙ СКАН ДОСТИЖЕНИЙ
 # ============================================================
@@ -625,8 +675,8 @@ _scan_cache = {}
 _SCAN_TTL = 6 * 3600
 
 
-def scan_achievements_cached(steam_id, games, max_games=None):
-    key = f"scan_{steam_id}_{max_games or 'all'}"
+def scan_achievements_cached(steam_id, games, max_games=None, force_all=False):
+    key = f"scan_v3_{steam_id}_{max_games or 'all'}"
     v = _scan_cache.get(key)
     if v and time.time() - v[0] < _SCAN_TTL:
         return v[1]
@@ -635,23 +685,30 @@ def scan_achievements_cached(steam_id, games, max_games=None):
         _scan_cache[key] = (time.time(), disk_v)
         return disk_v
 
-    played = sorted(
-        [g for g in games if g.get("appid") and g.get("playtime_forever", 0) > 0],
-        key=lambda g: g.get("playtime_forever", 0), reverse=True)
+    all_games = [g for g in games if g.get("appid")]
+    played = sorted([g for g in all_games if g.get("playtime_forever", 0) > 0],
+                    key=lambda g: g.get("playtime_forever", 0), reverse=True)
+    unplayed = [g for g in all_games if g.get("playtime_forever", 0) == 0]
+
     if max_games:
         played = played[:max_games]
 
+    if force_all or len(all_games) <= 400:
+        to_scan = played + unplayed
+    else:
+        to_scan = played
+
     result = {
         "platinums": [], "rare": [], "total_achievements": 0,
-        "per_game": {}, "scanned_games": 0,
+        "per_game": {}, "scanned_games": 0, "failed_games": 0,
     }
 
     def process(g):
         appid = g["appid"]
         try:
-            achs = api.get_player_achievements(steam_id, appid)
+            achs = api.get_player_achievements(steam_id, appid, retries=2)
             if not achs:
-                return None
+                return {"_skip": True}
             achieved_list = [a for a in achs if a.get("achieved") in (1, True, "1")]
             achieved = len(achieved_list)
             total = len(achs)
@@ -686,9 +743,12 @@ def scan_achievements_cached(steam_id, games, max_games=None):
         except Exception:
             return None
 
-    with ThreadPoolExecutor(max_workers=24) as ex:
-        for r in ex.map(process, played):
+    with ThreadPoolExecutor(max_workers=32) as ex:
+        for r in ex.map(process, to_scan):
             if not r:
+                result["failed_games"] += 1
+                continue
+            if r.get("_skip"):
                 continue
             result["scanned_games"] += 1
             result["total_achievements"] += r["achieved"]
@@ -757,7 +817,7 @@ async def start_bot():
 
 
 # ============================================================
-# ФОНОВЫЙ МОНИТОРИНГ
+# МОНИТОРИНГ
 # ============================================================
 async def monitor_subscriptions():
     log.info(f"Мониторинг запущен, интервал {MONITOR_INTERVAL} сек")
@@ -1002,15 +1062,24 @@ async def api_games(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# ДРУЗЬЯ
+# ============================================================
 @app.post("/api/friends")
 async def api_friends(request: Request):
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        friends = await asyncio.to_thread(api.get_friend_list, steam_id)
+        friends, error_hint = await asyncio.to_thread(api.get_friend_list, steam_id)
+
         if not friends:
-            return JSONResponse({"total": 0, "in_game": [], "online": [], "offline": [],
-                                  "in_game_count": 0, "online_count": 0, "offline_count": 0})
+            return JSONResponse({
+                "total": 0, "loaded": 0,
+                "in_game": [], "online": [], "offline": [],
+                "in_game_count": 0, "online_count": 0, "offline_count": 0,
+                "hint": error_hint or "Список друзей пуст",
+            })
+
         ids = [f["steamid"] for f in friends]
         profiles = await asyncio.to_thread(api.get_friend_summaries, ids)
         in_game, online, offline = [], [], []
@@ -1026,6 +1095,7 @@ async def api_friends(request: Request):
             else: offline.append(entry)
         for lst in (in_game, online, offline):
             lst.sort(key=lambda x: x["name"].lower())
+
         return JSONResponse({
             "total": len(friends), "loaded": len(profiles),
             "in_game": in_game[:500], "online": online[:500], "offline": offline[:500],
@@ -1042,7 +1112,7 @@ async def api_friends_top(request: Request):
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        friends = await asyncio.to_thread(api.get_friend_list, steam_id)
+        friends, _hint = await asyncio.to_thread(api.get_friend_list, steam_id)
         if not friends:
             return JSONResponse({"top": []})
         friend_ids = [f["steamid"] for f in friends[:20]]
@@ -1255,7 +1325,7 @@ async def api_inventory(request: Request):
 
 
 # ============================================================
-# WISHLIST (фикс: fallback ru→kz→us для названий и цен)
+# WISHLIST
 # ============================================================
 @app.post("/api/wishlist")
 async def api_wishlist(request: Request):
@@ -1305,7 +1375,7 @@ async def api_wishlist(request: Request):
             if not appid:
                 return None
 
-            cache_key = f"wl_{appid}"
+            cache_key = f"wl_v2_{appid}"
             cached = disk_cache_get(cache_key, 24 * 3600)
             if cached is not None:
                 return cached
@@ -1447,7 +1517,7 @@ async def api_rarity(request: Request):
 
 
 # ============================================================
-# WRAPPED
+# WRAPPED PNG
 # ============================================================
 @app.post("/api/wrapped")
 async def api_wrapped(request: Request):
@@ -1462,56 +1532,105 @@ async def api_wrapped(request: Request):
         games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
         if not games:
             raise HTTPException(status_code=404, detail="Библиотека пуста")
+
         total_hours = sum(g.get("playtime_forever", 0) for g in games) / 60
         hours_2weeks = sum(g.get("playtime_2weeks", 0) for g in games) / 60
-        scan = await asyncio.to_thread(scan_achievements_cached, steam_id, games, 50)
+
+        scan = await asyncio.to_thread(scan_achievements_cached, steam_id, games, None)
         total_ach = scan["total_achievements"]
         platinums = len(scan["platinums"])
 
-        W, H = 900, 1300
+        W, H = 1200, 1800
         img = Image.new("RGB", (W, H), "#0f0f1e")
         draw = ImageDraw.Draw(img)
+
         for y in range(H):
             t = y / H
             draw.line([(0, y), (W, y)],
-                       fill=(int(15 + 20 * t), int(15 + 5 * t), int(30 + 35 * t)))
-        fb = _get_font_safe(80, True); fh1 = _get_font_safe(44, True)
-        fh2 = _get_font_safe(34, True); fbody = _get_font_safe(26); fsmall = _get_font_safe(22)
-        draw.text((50, 50), "STEAM", fill="#e94560", font=fb)
-        draw.text((50, 140), "WRAPPED", fill="#ffffff", font=fb)
-        draw.text((50, 260), profile.get("personaname", "—")[:30], fill="#ffffff", font=fh1)
-        draw.text((50, 320), f"SteamID: {steam_id}", fill="#a0a0b0", font=fsmall)
-        vac_text = "⚠️ VAC-БАН: ЕСТЬ" if bans.get("VACBanned") else "✅ VAC: НЕТ"
-        vac_color = "#e74c3c" if bans.get("VACBanned") else "#2ecc71"
-        draw.text((50, 360), vac_text, fill=vac_color, font=fsmall)
-        draw.line([(50, 420), (W - 50, 420)], fill="#2a2a4a", width=2)
-        y = 460
-        for label, value in [("🎮 Игр в библиотеке", f"{game_count}"),
-                              ("🏆 Всего достижений", f"{total_ach}"),
-                              ("💎 Платин (100%)", f"{platinums}"),
-                              ("⏱️ Всего часов", f"{int(total_hours):,}"),
-                              ("🔥 За 2 недели", f"{int(hours_2weeks)} ч")]:
-            draw.text((50, y), label, fill="#a0a0b0", font=fbody)
-            draw.text((W - 60 - len(value) * 18, y), value, fill="#e94560", font=fh2)
-            y += 60
-        y += 20
-        draw.line([(50, y), (W - 50, y)], fill="#2a2a4a", width=2)
-        y += 40
-        draw.text((50, y), "🎯 ТОП-5 ИГР", fill="#f39c12", font=fh2)
-        y += 65
-        top5 = sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:5]
+                       fill=(int(15 + 20 * t), int(15 + 5 * t), int(30 + 40 * t)))
+
+        f_hero = _load_font(110, True)
+        f_title = _load_font(64, True)
+        f_sub = _load_font(36, True)
+        f_body = _load_font(34)
+        f_label = _load_font(30)
+        f_small = _load_font(26)
+        f_stat_val = _load_font(64, True)
+
+        draw.text((60, 60), "STEAM", fill="#e94560", font=f_hero)
+        draw.text((60, 190), "WRAPPED", fill="#ffffff", font=f_hero)
+        draw.line([(60, 360), (W - 60, 360)], fill="#2a2a4a", width=3)
+
+        draw.text((60, 410), profile.get("personaname", "—")[:30],
+                   fill="#ffffff", font=f_title)
+        draw.text((60, 500), f"SteamID: {steam_id}", fill="#a0a0b0", font=f_small)
+
+        vac_banned = bans.get("VACBanned", False)
+        vac_text = "VAC-БАН: ЕСТЬ" if vac_banned else "VAC: НЕТ"
+        vac_color = "#e74c3c" if vac_banned else "#2ecc71"
+        pad_x, pad_y = 24, 12
+        bbox = draw.textbbox((0, 0), vac_text, font=f_small)
+        bw = bbox[2] - bbox[0] + pad_x * 2
+        bh = bbox[3] - bbox[1] + pad_y * 2
+        draw.rounded_rectangle([(60, 560), (60 + bw, 560 + bh)],
+                                radius=14, fill=vac_color)
+        draw.text((60 + pad_x, 560 + pad_y - 2), vac_text, fill="#ffffff", font=f_small)
+
+        draw.line([(60, 640), (W - 60, 640)], fill="#2a2a4a", width=3)
+
+        stat_y0 = 700
+        box_w = (W - 60 * 3) // 2
+        box_h = 160
+        stats = [
+            ("Игр в библиотеке", f"{game_count}", "#e94560"),
+            ("Всего часов", f"{int(total_hours):,}".replace(",", " "), "#2ecc71"),
+            ("Достижений", f"{total_ach}", "#f39c12"),
+            ("Платин (100%)", f"{platinums}", "#00b4ff"),
+        ]
+        for i, (label, value, color) in enumerate(stats):
+            row = i // 2
+            col = i % 2
+            x = 60 + col * (box_w + 60)
+            y = stat_y0 + row * (box_h + 30)
+            draw.rounded_rectangle([(x, y), (x + box_w, y + box_h)],
+                                    radius=20, fill="#1a1a2e",
+                                    outline="#2a2a4a", width=2)
+            draw.text((x + 40, y + 32), label, fill="#a0a0b0", font=f_label)
+            draw.text((x + box_w - 40, y + 80), value,
+                       fill=color, font=f_stat_val, anchor="ra")
+
+        top_y = stat_y0 + 2 * (box_h + 30) + 40
+        draw.text((60, top_y), "ТОП-5 ИГР ПО ЧАСАМ",
+                   fill="#f39c12", font=f_sub)
+        top_y += 70
+        draw.line([(60, top_y), (W - 60, top_y)], fill="#2a2a4a", width=2)
+        top_y += 30
+
+        top5 = sorted(games, key=lambda g: g.get("playtime_forever", 0),
+                       reverse=True)[:5]
         for i, g in enumerate(top5, 1):
-            name = (g.get("name") or "—")[:40]
+            name = (g.get("name") or "—")[:42]
             hours = round(g.get("playtime_forever", 0) / 60, 1)
-            draw.text((70, y), f"{i}. {name}", fill="#ffffff", font=fbody)
-            draw.text((W - 200, y), f"{hours} ч", fill="#2ecc71", font=fbody)
-            y += 46
-        draw.text((50, H - 70), "🎮 Steam Stats Bot", fill="#e94560", font=fsmall)
-        draw.text((W - 300, H - 70), _dt.now().strftime("%d.%m.%Y"), fill="#a0a0b0", font=fsmall)
+            y = top_y + (i - 1) * 78
+            draw.text((60, y), f"{i}.", fill="#e94560", font=f_body)
+            draw.text((120, y), name, fill="#ffffff", font=f_body)
+            draw.text((W - 60, y), f"{hours} ч",
+                       fill="#2ecc71", font=f_body, anchor="ra")
+
+        draw.line([(60, H - 140), (W - 60, H - 140)], fill="#2a2a4a", width=2)
+        draw.text((60, H - 100), "Steam Stats Bot",
+                   fill="#e94560", font=f_small)
+        draw.text((W - 60, H - 100), _dt.now().strftime("%d.%m.%Y"),
+                   fill="#a0a0b0", font=f_small, anchor="ra")
+
         buf = _io.BytesIO()
-        img.save(buf, format="PNG"); buf.seek(0)
-        return Response(content=buf.read(), media_type="image/png",
-                        headers={"Content-Disposition": f"inline; filename=wrapped_{steam_id}.png"})
+        img.save(buf, format="PNG", optimize=True)
+        buf.seek(0)
+        return Response(
+            content=buf.read(),
+            media_type="image/png",
+            headers={"Content-Disposition": f"inline; filename=wrapped_{steam_id}.png"},
+        )
     except HTTPException:
         raise
     except Exception as e:
