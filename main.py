@@ -1,6 +1,6 @@
 """
-Steam Mini App — v7.
-Фикс: batch-цены ретраят при 429 (rate-limit) + пауза между чанками.
+Steam Mini App — v8.
+Фикс: приватный профиль → корректный JSON вместо 500-traceback.
 """
 
 import asyncio
@@ -44,6 +44,32 @@ if not WEBAPP_URL:
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("SteamMiniApp")
+
+
+# ============================================================
+# ИСКЛЮЧЕНИЕ ДЛЯ ПРИВАТНЫХ ПРОФИЛЕЙ
+# ============================================================
+class PrivateProfile(Exception):
+    pass
+
+
+def _is_private_error(e):
+    err = str(e).lower()
+    return ("приватный" in err or "403" in err or "private" in err)
+
+
+def safe_owned_games(steam_id):
+    """get_owned_games с понятной ошибкой для приватного профиля."""
+    try:
+        return api.get_owned_games(steam_id)
+    except Exception as e:
+        if _is_private_error(e):
+            raise PrivateProfile("Библиотека скрыта настройками приватности")
+        raise
+
+
+def private_response(msg="Профиль скрыт настройками приватности Steam"):
+    return JSONResponse({"error": msg, "private": True}, status_code=403)
 
 
 # ============================================================
@@ -332,13 +358,17 @@ class SteamAPI:
         return players[0]
 
     def get_player_bans(self, steamid):
-        data = self._get(f"{self.BASE}/ISteamUser/GetPlayerBans/v1/",
-                         {"steamids": steamid})
-        players = data.get("players", [])
-        return players[0] if players else {
-            "VACBanned": False, "NumberOfVACBans": 0,
-            "DaysSinceLastBan": 0, "NumberOfGameBans": 0,
-        }
+        try:
+            data = self._get(f"{self.BASE}/ISteamUser/GetPlayerBans/v1/",
+                             {"steamids": steamid})
+            players = data.get("players", [])
+            return players[0] if players else {
+                "VACBanned": False, "NumberOfVACBans": 0,
+                "DaysSinceLastBan": 0, "NumberOfGameBans": 0,
+            }
+        except Exception:
+            return {"VACBanned": False, "NumberOfVACBans": 0,
+                    "DaysSinceLastBan": 0, "NumberOfGameBans": 0}
 
     def get_owned_games(self, steamid):
         data = self._get(f"{self.BASE}/IPlayerService/GetOwnedGames/v1/", {
@@ -497,11 +527,7 @@ class SteamAPI:
         _price_cache[appid] = (0.0, False, time.time())
         return 0.0, False, None
 
-    # =========================================================
-    # ФИКС: batch-цены с ретраями при 429 + пауза между чанками
-    # =========================================================
     def _fetch_prices_chunk(self, chunk, cc, max_retries=3):
-        """Один чанк с ретраями. Возвращает dict {appid: (price, is_free)} или {}."""
         for attempt in range(max_retries):
             try:
                 r = _session.get(
@@ -520,7 +546,6 @@ class SteamAPI:
                     continue
 
                 if r.status_code != 200:
-                    log.debug(f"Batch {cc} status={r.status_code}")
                     time.sleep(2 + attempt)
                     continue
 
@@ -568,7 +593,6 @@ class SteamAPI:
                 still_missing.append(a)
         missing = still_missing
 
-        # Batch по регионам — теперь с ретраями и паузами
         for cc in REGIONS_ORDER:
             still = [a for a in missing if a not in out]
             if not still:
@@ -578,11 +602,9 @@ class SteamAPI:
                 got = self._fetch_prices_chunk(chunk, cc)
                 for appid, (price, is_free) in got.items():
                     out[appid] = (price, is_free, cc)
-                # пауза между чанками, чтобы не ловить 429
                 if idx < len(chunks) - 1:
                     time.sleep(1.0)
 
-        # Fallback — поштучно для оставшихся
         still_missing = [a for a in appids if a not in out]
         if still_missing:
             log.info(f"Batch не покрыл {len(still_missing)} игр — individual fallback")
@@ -877,7 +899,12 @@ async def monitor_subscriptions():
                 try:
                     bans = await asyncio.to_thread(api.get_player_bans, steam_id)
                     vac_now = 1 if bans.get("VACBanned") else 0
-                    games, games_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+                    try:
+                        games, games_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+                    except Exception as e:
+                        if _is_private_error(e):
+                            continue
+                        raise
                     games_count = games_count or 0
                     need_ach = any(u["watch_ach"] for u in user_subs)
                     ach_count = None
@@ -992,7 +1019,10 @@ async def api_subscribe(request: Request):
         nickname = profile.get("personaname", "—")
         bans = await asyncio.to_thread(api.get_player_bans, steam_id)
         vac_now = 1 if bans.get("VACBanned") else 0
-        games, games_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        try:
+            games, games_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        except Exception:
+            games, games_count = [], 0
         games_count = games_count or 0
         ach_count = 0
         if watch_ach and games:
@@ -1057,8 +1087,7 @@ async def api_profile(request: Request):
         except Exception as e:
             err = str(e).lower()
             if "приватный" in err or "403" in err:
-                return JSONResponse({"error": "Профиль скрыт настройками приватности"},
-                                     status_code=403)
+                return private_response()
             return JSONResponse({"error": "Профиль не найден. Проверь SteamID или ссылку"},
                                  status_code=404)
         bans = await asyncio.to_thread(api.get_player_bans, steam_id)
@@ -1094,7 +1123,12 @@ async def api_games(request: Request):
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        try:
+            games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        except Exception as e:
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта настройками приватности")
+            raise
         if not games:
             return JSONResponse({"total": game_count, "top": [], "hours_total": 0, "hours_2weeks": 0})
         total_hours = sum(g.get("playtime_forever", 0) for g in games) / 60
@@ -1193,7 +1227,12 @@ async def api_goals(request: Request):
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        try:
+            games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        except Exception as e:
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта настройками приватности")
+            raise
         if not games:
             return JSONResponse({"goals": []})
 
@@ -1265,7 +1304,12 @@ async def api_achievements(request: Request):
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        try:
+            games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        except Exception as e:
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта настройками приватности")
+            raise
         if not games:
             return JSONResponse({"platinums": 0, "total_achievements": 0,
                                   "scanned_games": 0, "total_games": game_count,
@@ -1293,7 +1337,12 @@ async def api_prices(request: Request):
         update_rates()
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        games, _ = await asyncio.to_thread(api.get_owned_games, steam_id)
+        try:
+            games, _ = await asyncio.to_thread(api.get_owned_games, steam_id)
+        except Exception as e:
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта настройками приватности")
+            raise
         appids = [g["appid"] for g in games if g.get("appid")]
         if not appids:
             return JSONResponse({"total_rub": 0.0, "priced": 0, "free": 0,
@@ -1334,7 +1383,8 @@ async def api_inventory(request: Request):
         items = await asyncio.to_thread(api.get_inventory_items, steam_id, 730, 2)
         if not items:
             return JSONResponse({"total_count": 0, "unique_count": 0,
-                                  "priced_count": 0, "total_rub": 0.0, "top": []})
+                                  "priced_count": 0, "total_rub": 0.0, "top": [],
+                                  "hint": "Инвентарь пуст или скрыт"})
         total_count = sum(i["amount"] for i in items)
         def importance(it):
             name = it["name"].lower()
@@ -1558,7 +1608,12 @@ async def api_rarity(request: Request):
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        try:
+            games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        except Exception as e:
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта настройками приватности")
+            raise
         if not games:
             return JSONResponse({"score": 0, "percentile": 0, "rank": "Обычный",
                                   "games": 0, "hours": 0, "achievements": 0, "platinums": 0})
@@ -1591,9 +1646,19 @@ async def api_wrapped(request: Request):
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        profile = await asyncio.to_thread(api.get_player_summary, steam_id)
+        try:
+            profile = await asyncio.to_thread(api.get_player_summary, steam_id)
+        except Exception as e:
+            if _is_private_error(e):
+                return private_response()
+            return JSONResponse({"error": "Профиль не найден"}, status_code=404)
         bans = await asyncio.to_thread(api.get_player_bans, steam_id)
-        games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        try:
+            games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
+        except Exception as e:
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта настройками приватности")
+            raise
         if not games:
             raise HTTPException(status_code=404, detail="Библиотека пуста")
 
@@ -1718,7 +1783,10 @@ async def api_compare_multi(request: Request):
                 sid = resolve_id(raw)
                 p = api.get_player_summary(sid)
                 b = api.get_player_bans(sid)
-                g, c = api.get_owned_games(sid)
+                try:
+                    g, c = api.get_owned_games(sid)
+                except Exception:
+                    g, c = [], 0
                 h = round(sum(x.get("playtime_forever", 0) for x in g) / 60, 1)
                 h2 = round(sum(x.get("playtime_2weeks", 0) for x in g) / 60, 1)
                 return {"steam_id": sid, "nickname": p.get("personaname", "—"),
