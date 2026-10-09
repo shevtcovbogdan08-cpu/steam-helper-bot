@@ -1,4 +1,4 @@
-"""Steam Mini App — v13. Защита от фейковых библиотек + SteamSpy лимиты."""
+"""Steam Mini App — v14. Фикс: HTML-теги в текстах команд."""
 import asyncio, os, time, random, sqlite3, logging, threading, json as _json, csv, io
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -26,10 +26,9 @@ DISCOUNT_INTERVAL = int(os.getenv("DISCOUNT_INTERVAL", "21600"))
 REGIONS_ORDER = ["ru", "kz", "us"]
 DB_FILE = "steam_monitor.db"
 
-# ЛИМИТЫ ЗАЩИТЫ
-MAX_GAMES_PER_PROFILE = 2000       # если больше — обрезаем
-MAX_STEAMSPY_PER_BATCH = 500       # SteamSpy обрабатываем максимум 500 за раз
-MAX_ACH_SCAN = 1500                # скан достижений — макс 1500 игр
+MAX_GAMES_PER_PROFILE = 2000
+MAX_STEAMSPY_PER_BATCH = 500
+MAX_ACH_SCAN = 1500
 
 if not BOT_TOKEN: raise ValueError("BOT_TOKEN missing")
 if not STEAM_API_KEY: raise ValueError("STEAM_API_KEY missing")
@@ -40,7 +39,6 @@ log = logging.getLogger("SteamMiniApp")
 
 
 def _limit_games(games: list, steam_id: str = "") -> list:
-    """Защита от фейковых библиотек — обрезаем до MAX_GAMES_PER_PROFILE."""
     if not games: return games
     if len(games) > MAX_GAMES_PER_PROFILE:
         log.warning(f"⚠️ Подозрительная библиотека {steam_id}: {len(games)} игр — обрезаем до {MAX_GAMES_PER_PROFILE}")
@@ -162,7 +160,7 @@ def init_db():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_fw_steam ON friend_watch(steam_id)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_snap_steam ON snapshots(steam_id, ts)")
         conn.commit(); conn.close()
-        log.info("БД v13 готова")
+        log.info("БД v14 готова")
 
 def db_query(sql, params=(), fetch=False):
     with _db_lock:
@@ -268,7 +266,6 @@ class SteamAPI:
         r = d.get("response", {})
         games = r.get("games", [])
         gc = r.get("game_count", 0)
-        # защита от фейка
         games = _limit_games(games, sid)
         return games, gc
 
@@ -353,7 +350,6 @@ class SteamAPI:
         cached = disk_cache_get(ck, _PRICE_TTL)
         if cached is not None: return cached
         try:
-            # ФИКС: timeout увеличен до 20
             r = _session.get(f"https://steamspy.com/api.php?request=appdetails&appid={appid}",
                              timeout=20, headers=get_random_headers())
             if r.status_code != 200: return None
@@ -438,7 +434,6 @@ class SteamAPI:
                     for appid, (price, is_free) in got.items(): out[appid] = (price, is_free, cc)
                     if idx < len(chunks) - 1 and not _store_breaker.is_blocked(): time.sleep(1.0)
         still = [a for a in appids if a not in out]
-        # ФИКС: обрезка до 500 перед SteamSpy
         if len(still) > MAX_STEAMSPY_PER_BATCH:
             log.warning(f"SteamSpy лимит: было {len(still)}, обрезаю до {MAX_STEAMSPY_PER_BATCH}")
             still = still[:MAX_STEAMSPY_PER_BATCH]
@@ -450,7 +445,6 @@ class SteamAPI:
                     if spy: return appid, spy[0], spy[1]
                 except Exception: pass
                 return appid, 0.0, False
-            # ФИКС: 3 потока вместо 6
             with ThreadPoolExecutor(max_workers=3) as ex:
                 for appid, price, is_free in ex.map(fetch_spy, still):
                     out[appid] = (price, is_free, "steamspy")
@@ -550,7 +544,6 @@ def scan_achievements_cached(steam_id, games, max_games=None, force_all=True):
     if v and time.time() - v[0] < _SCAN_TTL: return v[1]
     dv = disk_cache_get(key, _SCAN_TTL)
     if dv is not None: _scan_cache[key] = (time.time(), dv); return dv
-    # защита
     games = _limit_games(games, steam_id)
     all_games = [g for g in games if g.get("appid")]
     played = sorted([g for g in all_games if g.get("playtime_forever", 0) > 0],
@@ -558,7 +551,6 @@ def scan_achievements_cached(steam_id, games, max_games=None, force_all=True):
     unplayed = [g for g in all_games if g.get("playtime_forever", 0) == 0]
     if max_games: played = played[:max_games]
     to_scan = played + unplayed
-    # ФИКС: общий лимит на скан
     if len(to_scan) > MAX_ACH_SCAN:
         log.warning(f"Скан достижений: {len(to_scan)} → {MAX_ACH_SCAN} (лимит)")
         to_scan = to_scan[:MAX_ACH_SCAN]
@@ -614,19 +606,44 @@ def kb_webapp():
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
     await message.answer(
-        "👋 <b>Steam Stats</b>\n\nСтатистика любого профиля Steam.\n\n"
-        "🔔 Присылаю:\n• 🛡 VAC\n• 🏆 Достижения\n• 🎮 Друзья: онлайн/покупки/ачивки\n• 💰 Скидки wishlist\n• 📬 Дайджест в 10:00\n\n"
-        "📋 Команды:\n/help — помощь\n/my_watch — подписки\n/stats — сколько подписок\n/top_games <id> — топ-10 игр\n/price <id> — цена библиотеки\n/find <ник> — найти игрока\n/settings — настройки\n/digest_on, /digest_off — дайджест\n/stop — удалить все подписки",
+        "👋 <b>Steam Stats</b>\n\n"
+        "Статистика любого профиля Steam.\n\n"
+        "🔔 Присылаю:\n"
+        "• 🛡 VAC-баны\n"
+        "• 🏆 Достижения\n"
+        "• 🎮 Друзья: онлайн/покупки/ачивки\n"
+        "• 💰 Скидки wishlist\n"
+        "• 📬 Дайджест в 10:00\n\n"
+        "📋 Команды:\n"
+        "/help — помощь\n"
+        "/my_watch — подписки\n"
+        "/stats — сколько подписок\n"
+        "/top_games [id] — топ-10 игр\n"
+        "/price [id] — цена библиотеки\n"
+        "/find [ник] — найти игрока\n"
+        "/settings — настройки\n"
+        "/digest_on, /digest_off — дайджест\n"
+        "/stop — удалить все подписки",
         reply_markup=kb_webapp())
 
 @dp.message(Command("help"))
 async def cmd_help(message: Message):
     await message.answer(
-        "📖 <b>Помощь</b>\n\n<b>Как подписаться:</b>\n1. Открой Mini App\n2. Найди профиль\n"
-        "3. Нажми 🛡 VAC и 🏆 Достижения\n4. Для друзей — кнопки 🟢🎮🏆\n\n"
-        "<b>Команды:</b>\n/my_watch — подписки\n/stats — статистика\n/top_games <id> — топ игр\n"
-        "/price <id> — стоимость библиотеки\n/find <ник> — поиск\n/settings — настройки\n"
-        "/digest_on, /digest_off — дайджест\n/stop — удалить все",
+        "📖 <b>Помощь</b>\n\n"
+        "<b>Как подписаться:</b>\n"
+        "1. Открой Mini App\n"
+        "2. Найди профиль\n"
+        "3. Нажми 🛡 VAC и 🏆 Достижения\n"
+        "4. Для друзей — кнопки 🟢🎮🏆\n\n"
+        "<b>Команды:</b>\n"
+        "/my_watch — подписки\n"
+        "/stats — статистика\n"
+        "/top_games [id] — топ игр\n"
+        "/price [id] — стоимость библиотеки\n"
+        "/find [ник] — поиск\n"
+        "/settings — настройки\n"
+        "/digest_on, /digest_off — дайджест\n"
+        "/stop — удалить все",
         reply_markup=kb_webapp())
 
 @dp.message(Command("stats"))
@@ -672,13 +689,18 @@ async def cmd_my_watch(message: Message):
 async def cmd_top_games(message: Message):
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
-        await message.answer("Использование: <code>/top_games 7656119...</code>\nИли ссылку на Steam.")
+        await message.answer(
+            "Использование: <code>/top_games 7656119...</code>\n"
+            "Или ссылку на Steam-профиль.",
+            reply_markup=kb_webapp())
         return
     await message.answer("⏳ Загружаю...")
     try:
         sid = await asyncio.to_thread(resolve_id, args[1])
         games, gc = await asyncio.to_thread(api.get_owned_games, sid)
-        if not games: await message.answer("Библиотека пуста или скрыта"); return
+        if not games:
+            await message.answer("Библиотека пуста или скрыта")
+            return
         top = sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:10]
         th = sum(g.get("playtime_forever", 0) for g in games) / 60
         text = f"🎮 <b>Топ-10 игр</b>\n\nВсего: {gc} игр • {int(th)} ч\n\n"
@@ -693,13 +715,17 @@ async def cmd_top_games(message: Message):
 async def cmd_price(message: Message):
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
-        await message.answer("Использование: <code>/price 7656119...</code>")
+        await message.answer(
+            "Использование: <code>/price 7656119...</code>",
+            reply_markup=kb_webapp())
         return
     await message.answer("⏳ Считаю стоимость (может занять 30 сек)...")
     try:
         sid = await asyncio.to_thread(resolve_id, args[1])
         games, _ = await asyncio.to_thread(api.get_owned_games, sid)
-        if not games: await message.answer("Библиотека пуста или скрыта"); return
+        if not games:
+            await message.answer("Библиотека пуста или скрыта")
+            return
         appids = [g["appid"] for g in games if g.get("appid")]
         prices = await asyncio.to_thread(api.get_game_prices_batch, appids)
         total = 0.0; pr = fr = un = 0
@@ -708,10 +734,14 @@ async def cmd_price(message: Message):
             if f: fr += 1
             elif p > 0: total += p; pr += 1
             else: un += 1
+        total_str = f"{int(total):,}".replace(",", " ")
         await message.answer(
             f"💰 <b>Стоимость библиотеки</b>\n\n"
-            f"💵 Итого: <b>{int(total):,} ₽</b>\n\n".replace(",", " ") +
-            f"📊 Проверено: {len(appids)}\n✅ Платных: {pr}\n🆓 Бесплатных: {fr}\n❓ Неизвестно: {un}",
+            f"💵 Итого: <b>{total_str} ₽</b>\n\n"
+            f"📊 Проверено: {len(appids)}\n"
+            f"✅ Платных: {pr}\n"
+            f"🆓 Бесплатных: {fr}\n"
+            f"❓ Неизвестно: {un}",
             reply_markup=kb_webapp())
     except Exception as e:
         await message.answer(f"❌ Ошибка: {e}")
@@ -720,13 +750,18 @@ async def cmd_price(message: Message):
 async def cmd_find(message: Message):
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
-        await message.answer("Использование: <code>/find username</code>")
+        await message.answer(
+            "Использование: <code>/find username</code>",
+            reply_markup=kb_webapp())
         return
     try:
         sid = await asyncio.to_thread(api.resolve_vanity, args[1])
         p = await asyncio.to_thread(api.get_player_summary, sid)
         await message.answer(
-            f"✅ Найдено!\n\n👤 <b>{p.get('personaname', '—')}</b>\n🆔 <code>{sid}</code>\n🌍 {p.get('loccountrycode', '—')}",
+            f"✅ Найдено!\n\n"
+            f"👤 <b>{p.get('personaname', '—')}</b>\n"
+            f"🆔 <code>{sid}</code>\n"
+            f"🌍 {p.get('loccountrycode', '—')}",
             reply_markup=kb_webapp())
     except Exception:
         await message.answer("❌ Пользователь не найден")
@@ -735,8 +770,11 @@ async def cmd_find(message: Message):
 async def cmd_settings(message: Message):
     row = db_query("SELECT digest FROM user_settings WHERE chat_id=?", (message.chat.id,), fetch=True)
     d = "вкл ✅" if (row and row[0]["digest"]) else "выкл ❌"
-    await message.answer(f"⚙️ <b>Настройки</b>\n\n📬 Дайджест: <b>{d}</b>\n\n/digest_on или /digest_off",
-                          reply_markup=kb_webapp())
+    await message.answer(
+        f"⚙️ <b>Настройки</b>\n\n"
+        f"📬 Дайджест: <b>{d}</b>\n\n"
+        f"/digest_on или /digest_off",
+        reply_markup=kb_webapp())
 
 @dp.message(Command("digest_on"))
 async def cmd_digest_on(message: Message):
