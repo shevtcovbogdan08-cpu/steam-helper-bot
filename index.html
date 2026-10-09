@@ -7,7 +7,6 @@
     <title>Steam Stats</title>
     <link rel="icon" href="data:,">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <style>
         :root, [data-theme="dark"] {
             --bg1: #0f0f1e; --bg2: #1a1a2e;
@@ -92,9 +91,7 @@
         .container { max-width: 500px; margin: 0 auto; padding-bottom: 120px; }
 
         @view-transition { navigation: auto; }
-        ::view-transition-old(root), ::view-transition-new(root) {
-            animation-duration: 0.3s;
-        }
+        ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.3s; }
 
         .top-progress {
             position: fixed; top: 0; left: 0;
@@ -107,29 +104,48 @@
             box-shadow: 0 0 10px var(--accent);
         }
         .top-progress.done { opacity: 0; }
-        @keyframes progressGlow {
-            0% { background-position: 0 0; }
-            100% { background-position: 200% 0; }
-        }
+        @keyframes progressGlow { 0% { background-position: 0 0; } 100% { background-position: 200% 0; } }
 
+        /* ===== ПРОГРЕСС-БАР ПО ЭТАПАМ ===== */
         .load-timer {
             position: fixed; top: 60px; left: 50%;
             transform: translateX(-50%) translateY(-30px);
             background: var(--card); backdrop-filter: blur(15px);
             border: 1px solid var(--card-border);
-            border-radius: 14px; padding: 10px 20px;
+            border-radius: 14px; padding: 12px 16px;
             z-index: 150;
             box-shadow: 0 8px 30px rgba(0,0,0,0.4);
             opacity: 0;
             transition: all 0.3s ease;
-            font-size: 0.95em;
-            display: flex; align-items: center; gap: 12px;
+            font-size: 0.9em;
+            display: flex; flex-direction: column; gap: 10px;
             font-weight: 600;
+            min-width: 260px;
         }
         .load-timer.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-        .load-timer-icon { font-size: 1.3em; animation: spin 2s linear infinite; }
-        .load-timer-time { color: var(--accent); font-size: 1.2em; font-variant-numeric: tabular-nums; }
-        .load-timer-label { color: var(--text-dim); font-size: 0.85em; }
+        .load-timer-row { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+        .load-timer-icon { font-size: 1.2em; animation: spin 2s linear infinite; }
+        .load-timer-time { color: var(--accent); font-size: 1.1em; font-variant-numeric: tabular-nums; }
+        .load-timer-label { color: var(--text-dim); font-size: 0.8em; }
+        .load-steps {
+            display: flex; gap: 4px; align-items: center;
+            font-size: 0.7em; color: var(--text-muted);
+        }
+        .load-step {
+            padding: 3px 8px; border-radius: 10px;
+            background: var(--input-bg); color: var(--text-muted);
+            transition: all 0.3s;
+            display: flex; align-items: center; gap: 3px;
+            white-space: nowrap;
+        }
+        .load-step.active {
+            background: var(--accent); color: white;
+            animation: pulse 1.2s infinite;
+        }
+        .load-step.done {
+            background: var(--success); color: white;
+        }
+        .load-step-arrow { color: var(--text-muted); font-size: 0.8em; }
 
         .theme-toggle, .theme-picker, .settings-btn {
             position: fixed; top: 12px;
@@ -175,6 +191,7 @@
             animation: fadeIn 0.2s;
         }
         .modal-overlay.open { display: flex; }
+        .modal-overlay.centered { align-items: center; padding: 16px; }
         .modal {
             background: var(--card); backdrop-filter: blur(20px);
             border: 1px solid var(--card-border);
@@ -184,6 +201,7 @@
             max-height: 85vh; overflow-y: auto;
             animation: slideUpModal 0.3s ease-out;
         }
+        .modal.centered { border-radius: 24px; max-width: 420px; }
         @keyframes slideUpModal {
             from { transform: translateY(100%); }
             to { transform: translateY(0); }
@@ -229,6 +247,25 @@
             cursor: pointer; width: auto; margin: 0;
         }
         .setting-btn-danger:active { transform: scale(0.96); }
+
+        /* ===== AVATAR MODAL ===== */
+        .avatar-modal-img {
+            width: 100%; max-width: 340px; aspect-ratio: 1;
+            border-radius: 20px; object-fit: cover;
+            margin: 0 auto 16px; display: block;
+            box-shadow: 0 0 40px var(--accent);
+            border: 3px solid var(--accent);
+        }
+        .avatar-modal-name {
+            text-align: center; font-size: 1.2em; font-weight: 700;
+            margin-bottom: 6px;
+        }
+        .avatar-modal-link {
+            display: block; text-align: center;
+            color: var(--accent); text-decoration: none;
+            font-size: 0.9em; margin-top: 12px;
+            font-weight: 600;
+        }
 
         .back-btn {
             position: fixed; top: 12px; left: 12px;
@@ -280,9 +317,7 @@
             from { opacity: 0; transform: translateY(-20px); }
             to { opacity: 1; transform: translateY(0); }
         }
-        @keyframes toastOut {
-            to { opacity: 0; transform: translateY(-20px); }
-        }
+        @keyframes toastOut { to { opacity: 0; transform: translateY(-20px); } }
 
         .tabbar {
             position: fixed; bottom: 0; left: 0; right: 0;
@@ -421,6 +456,23 @@
         }
         .card.collapsed .chevron { transform: rotate(-90deg); }
 
+        /* ===== CARD FLIP ПРИ СМЕНЕ ПРОФИЛЯ ===== */
+        .card.flip-in {
+            animation: cardFlipIn 0.6s ease-out forwards;
+        }
+        @keyframes cardFlipIn {
+            0% { opacity: 0; transform: rotateY(-25deg) translateY(15px); }
+            100% { opacity: 1; transform: rotateY(0) translateY(0); }
+        }
+        /* ===== SLIDE-IN СЛЕВА ПРИ ПЕРЕХОДЕ НА ДРУГА ===== */
+        .card.slide-in {
+            animation: slideInLeft 0.45s ease-out forwards;
+        }
+        @keyframes slideInLeft {
+            from { opacity: 0; transform: translateX(-40px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+
         .profile-header { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
         .profile-avatar-wrap {
             width: 88px; height: 88px; flex-shrink: 0;
@@ -431,7 +483,10 @@
             background-size: 200% 100%;
             animation: shimmer 1.5s infinite;
             overflow: hidden;
+            cursor: pointer;
+            transition: transform 0.2s;
         }
+        .profile-avatar-wrap:active { transform: scale(0.95); }
         .profile-avatar-wrap.loaded { animation: none; background: var(--stat-bg1); }
         .profile-avatar-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .profile-avatar-wrap img.hidden-img { display: none; }
@@ -442,6 +497,17 @@
             color: var(--warning); font-size: 0.78em; font-weight: 600;
             display: flex; align-items: center; gap: 4px;
         }
+        .steamid-row {
+            display: flex; align-items: center; gap: 6px;
+            font-size: 0.72em; color: var(--text-muted);
+            cursor: pointer;
+            padding: 2px 6px;
+            border-radius: 6px;
+            transition: background 0.2s;
+            width: fit-content;
+        }
+        .steamid-row:active { background: rgba(233,69,96,0.15); }
+        .steamid-copy-icon { font-size: 0.9em; opacity: 0.6; }
         .profile-info .vac-badge {
             display: inline-block; width: fit-content;
             padding: 5px 12px; border-radius: 14px;
@@ -550,9 +616,7 @@
             font-size: 0.7em; font-weight: 700; color: var(--accent);
             margin-top: 2px;
         }
-        .badge-tile .bt-xp {
-            font-size: 0.6em; color: var(--text-muted);
-        }
+        .badge-tile .bt-xp { font-size: 0.6em; color: var(--text-muted); }
 
         .game-row, .plat-row, .rare-row, .inv-row, .wl-row, .friend-row, .goal-row {
             display: flex; justify-content: space-between; align-items: center;
@@ -580,6 +644,28 @@
         .rare-game { color: var(--text-dim); font-size: 0.82em; }
         .rare-percent { color: var(--danger); font-weight: 700; float: right; font-size: 0.9em; }
         .rare-row { font-size: 0.88em; }
+
+        /* ===== ФИЛЬТР ТОП-ИГР ===== */
+        .games-filter {
+            display: flex; gap: 6px; margin-bottom: 12px;
+            overflow-x: auto; scrollbar-width: none;
+        }
+        .games-filter::-webkit-scrollbar { display: none; }
+        .filter-btn {
+            padding: 6px 14px; border-radius: 20px;
+            background: var(--input-bg); color: var(--text-dim);
+            font-size: 0.78em; font-weight: 600;
+            cursor: pointer; white-space: nowrap;
+            transition: all 0.2s;
+            border: 1px solid transparent;
+            width: auto; margin: 0; box-shadow: none;
+        }
+        .filter-btn:active { transform: scale(0.95); }
+        .filter-btn.active {
+            background: linear-gradient(135deg, var(--accent), var(--accent2));
+            color: white;
+            box-shadow: 0 4px 12px rgba(233,69,96,0.3);
+        }
 
         .chart-container { position: relative; height: 260px; width: 100%; margin-top: 10px; }
 
@@ -712,9 +798,19 @@
 <body>
     <div class="top-progress" id="top-progress"></div>
     <div class="load-timer" id="load-timer">
-        <span class="load-timer-icon">⏳</span>
-        <span class="load-timer-time" id="load-timer-time">0:00</span>
-        <span class="load-timer-label" id="load-timer-label">загрузка...</span>
+        <div class="load-timer-row">
+            <span class="load-timer-icon">⏳</span>
+            <span class="load-timer-time" id="load-timer-time">0:00</span>
+        </div>
+        <div class="load-steps" id="load-steps">
+            <div class="load-step" data-step="profile">Профиль</div>
+            <span class="load-step-arrow">→</span>
+            <div class="load-step" data-step="games">Игры</div>
+            <span class="load-step-arrow">→</span>
+            <div class="load-step" data-step="ach">Ачивки</div>
+            <span class="load-step-arrow">→</span>
+            <div class="load-step" data-step="prices">Цены</div>
+        </div>
     </div>
     <div class="toast-container" id="toast-container"></div>
 
@@ -802,6 +898,15 @@
         </div>
     </div>
 
+    <div class="modal-overlay centered" id="avatar-modal">
+        <div class="modal centered">
+            <div class="modal-handle"></div>
+            <img class="avatar-modal-img" id="avatar-modal-img" src="" alt="">
+            <div class="avatar-modal-name" id="avatar-modal-name">—</div>
+            <a class="avatar-modal-link" id="avatar-modal-link" href="#" target="_blank" rel="noopener">Открыть профиль в Steam →</a>
+        </div>
+    </div>
+
     <div class="container">
         <div class="header">
             <h1>🎮 Steam Stats</h1>
@@ -820,7 +925,7 @@
         <div id="loading" class="spinner hidden"></div>
 
         <div id="result" class="hidden">
-            <div class="card" data-section="profile">
+            <div class="card" data-section="profile" id="profile-card">
                 <div class="profile-header">
                     <div class="profile-avatar-wrap" id="avatar-wrap">
                         <img id="avatar" src="" alt="" class="hidden-img">
@@ -829,6 +934,10 @@
                         <div class="nickname" id="nickname">—</div>
                         <div class="country" id="country"></div>
                         <div class="member-since hidden" id="member-since"></div>
+                        <div class="steamid-row hidden" id="steamid-row" title="Нажми чтобы скопировать">
+                            <span id="steamid-text">—</span>
+                            <span class="steamid-copy-icon">📋</span>
+                        </div>
                         <div class="vac-badge hidden" id="vac-badge"></div>
                     </div>
                 </div>
@@ -883,7 +992,14 @@
 
             <div class="card" data-section="top-games" id="card-top-games">
                 <div class="section-title">🎯 Топ-10 игр <span class="chevron">▼</span></div>
-                <div class="card-body"><div id="top-games"><div class="skeleton"></div></div></div>
+                <div class="card-body">
+                    <div class="games-filter" id="games-filter">
+                        <button class="filter-btn active" data-sort="hours">⏱️ По часам</button>
+                        <button class="filter-btn" data-sort="name">🔤 По алфавиту</button>
+                        <button class="filter-btn" data-sort="appid">📅 По дате</button>
+                    </div>
+                    <div id="top-games"><div class="skeleton"></div></div>
+                </div>
             </div>
 
             <div class="card" data-section="chart" id="card-chart">
@@ -982,6 +1098,24 @@
         const tg = window.Telegram?.WebApp;
         if (tg) { tg.ready(); tg.expand(); }
 
+        // ================================================================
+        // LAZY CHART.JS — грузим только когда нужен график
+        // ================================================================
+        let _chartLoading = null;
+        function loadChartJS() {
+            if (window.Chart) return Promise.resolve(window.Chart);
+            if (_chartLoading) return _chartLoading;
+            _chartLoading = new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js';
+                s.async = true;
+                s.onload = () => resolve(window.Chart);
+                s.onerror = () => reject(new Error('Chart.js не загрузился'));
+                document.head.appendChild(s);
+            });
+            return _chartLoading;
+        }
+
         const SETTINGS_KEY = 'steam_settings';
         const defaultSettings = { sound: true, haptic: true, region: 'ru' };
         function getSettings() {
@@ -994,7 +1128,7 @@
         (function registerSW() {
             if (!('serviceWorker' in navigator)) return;
             const swCode = `
-                const CACHE = 'steam-stats-v2';
+                const CACHE = 'steam-stats-v3';
                 self.addEventListener('install', e => {
                     e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/','/index.html']).catch(()=>{})));
                     self.skipWaiting();
@@ -1222,6 +1356,34 @@
             showToast('История сброшена', 'success');
         });
 
+        // ===== AVATAR MODAL =====
+        const avatarModal = document.getElementById('avatar-modal');
+        const avatarModalImg = document.getElementById('avatar-modal-img');
+        const avatarModalName = document.getElementById('avatar-modal-name');
+        const avatarModalLink = document.getElementById('avatar-modal-link');
+        avatarModal.addEventListener('click', e => {
+            if (e.target === avatarModal) avatarModal.classList.remove('open');
+        });
+
+        // ===== STEAMID COPY =====
+        const steamidRow = document.getElementById('steamid-row');
+        const steamidText = document.getElementById('steamid-text');
+        steamidRow.addEventListener('click', () => {
+            const id = steamidText.textContent;
+            if (!id || id === '—') return;
+            haptic('medium');
+            navigator.clipboard.writeText(id).then(() => {
+                showToast('SteamID скопирован: ' + id, 'success', 2000);
+                soundSuccess();
+                steamidRow.querySelector('.steamid-copy-icon').textContent = '✅';
+                setTimeout(() => {
+                    steamidRow.querySelector('.steamid-copy-icon').textContent = '📋';
+                }, 1500);
+            }).catch(() => {
+                showToast('Не удалось скопировать', 'error');
+            });
+        });
+
         const HISTORY_KEY = 'steam_history';
         const FAV_KEY = 'steam_favorites';
         const COLLAPSED_KEY = 'steam_collapsed';
@@ -1291,7 +1453,7 @@
             const prev = profileStack.pop();
             currentLoadedId = prev;
             backBtn.classList.toggle('visible', profileStack.length > 0);
-            loadProfile(prev, false);
+            loadProfile(prev, false, true); // slide-in
         });
 
         const lastId = localStorage.getItem('steam_last_id');
@@ -1409,7 +1571,75 @@
             return 'лет';
         }
 
-        async function loadProfile(raw, pushToStack = true) {
+        // ===== ПРОГРЕСС ПО ЭТАПАМ =====
+        const loadSteps = document.getElementById('load-steps');
+        function setStep(step) {
+            document.querySelectorAll('.load-step').forEach(el => {
+                const s = el.dataset.step;
+                el.classList.remove('active', 'done');
+                if (s === step) el.classList.add('active');
+            });
+            // предыдущие — done
+            const order = ['profile', 'games', 'ach', 'prices'];
+            const idx = order.indexOf(step);
+            if (idx > 0) {
+                document.querySelectorAll('.load-step').forEach(el => {
+                    const s = el.dataset.step;
+                    if (order.indexOf(s) < idx) {
+                        el.classList.remove('active');
+                        el.classList.add('done');
+                    }
+                });
+            }
+        }
+        function setStepDone(step) {
+            const el = document.querySelector(`.load-step[data-step="${step}"]`);
+            if (el) { el.classList.remove('active'); el.classList.add('done'); }
+        }
+
+        // Храним последние данные игр для сортировки
+        let _lastGamesData = null;
+        let _currentSort = 'hours';
+
+        function renderGamesList() {
+            if (!_lastGamesData) return;
+            const c = document.getElementById('top-games');
+            const games = [..._lastGamesData];
+            if (_currentSort === 'name') {
+                games.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+            } else if (_currentSort === 'appid') {
+                games.sort((a, b) => (a.appid || 0) - (b.appid || 0));
+            } else {
+                games.sort((a, b) => b.hours - a.hours);
+            }
+            c.innerHTML = '';
+            games.slice(0, 10).forEach((gg, i) => {
+                const row = document.createElement('div');
+                row.className = 'game-row with-img';
+                row.style.animationDelay = (i * 0.05) + 's';
+                const img = gg.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${gg.appid}/header.jpg` : '';
+                row.innerHTML = `
+                    <span class="game-name">
+                        ${img ? `<img class="game-header-img" src="${img}" loading="lazy" decoding="async" onerror="this.style.display='none'">` : ''}
+                        ${escapeHtml(gg.name)}
+                    </span>
+                    <span class="game-hours">${gg.hours} ч</span>
+                `;
+                c.appendChild(row);
+            });
+        }
+
+        document.querySelectorAll('.filter-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                haptic('light'); soundClick();
+                document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                _currentSort = btn.dataset.sort;
+                renderGamesList();
+            });
+        });
+
+        async function loadProfile(raw, pushToStack = true, slideIn = false) {
             if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
 
             haptic('medium');
@@ -1435,11 +1665,10 @@
 
             const timerEl = document.getElementById('load-timer');
             const timerTime = document.getElementById('load-timer-time');
-            const timerLabel = document.getElementById('load-timer-label');
             let elapsed = 0;
             timerEl.classList.add('show');
             timerTime.textContent = '0:00';
-            timerLabel.textContent = 'загрузка профиля...';
+            setStep('profile');
             const timerInterval = setInterval(() => {
                 elapsed++;
                 const min = Math.floor(elapsed / 60);
@@ -1459,6 +1688,7 @@
 
             document.getElementById('profile-price').classList.add('hidden');
             document.getElementById('member-since').classList.add('hidden');
+            document.getElementById('steamid-row').classList.add('hidden');
             document.getElementById('badges-content').innerHTML = '<div class="skeleton"></div>';
             document.getElementById('goals-content').innerHTML = '<div class="skeleton"></div>';
             document.getElementById('friends-content').innerHTML = '<div class="skeleton"></div>';
@@ -1475,17 +1705,21 @@
             document.getElementById('qr-box').innerHTML = '<div class="skeleton" style="width:200px;height:200px;margin:10px auto"></div>';
             document.getElementById('stat-ach').textContent = '—';
             document.getElementById('vac-badge').classList.add('hidden');
+            _lastGamesData = null;
 
             try {
                 const profile = await callApi('/api/profile', { steam_id: raw, initData: tg?.initData || '' });
                 const currentSteamId = profile.steam_id;
                 window.currentSteamId = currentSteamId;
                 window.currentNickname = profile.nickname;
+                window.currentAvatar = profile.avatar;
+                window.currentProfileUrl = profile.profile_url;
                 currentLoadedId = currentSteamId;
 
                 localStorage.setItem('steam_last_id', raw);
                 addToHistory(raw);
 
+                // Аватар + modal
                 if (profile.avatar) {
                     avatarImg.onload = () => {
                         avatarWrap.classList.add('loaded');
@@ -1496,13 +1730,25 @@
                         avatarWrap.innerHTML = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>`;
                     };
                     avatarImg.src = profile.avatar;
+                    avatarWrap.onclick = () => {
+                        haptic('light'); soundClick();
+                        avatarModalImg.src = profile.avatar;
+                        avatarModalName.textContent = profile.nickname;
+                        avatarModalLink.href = profile.profile_url || '#';
+                        avatarModal.classList.add('open');
+                    };
                 } else {
                     avatarWrap.classList.add('loaded');
                     avatarWrap.innerHTML = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>`;
+                    avatarWrap.onclick = null;
                 }
 
                 document.getElementById('nickname').textContent = profile.nickname;
                 document.getElementById('country').textContent = '🌍 ' + profile.country;
+
+                // SteamID copy
+                steamidText.textContent = currentSteamId;
+                document.getElementById('steamid-row').classList.remove('hidden');
 
                 const ms = memberSinceText(profile.timecreated);
                 const msEl = document.getElementById('member-since');
@@ -1538,17 +1784,23 @@
                 hapticNotify('success'); soundSuccess();
                 showToast(`Профиль ${profile.nickname} загружен`, 'success', 2500);
 
+                // Анимация — slide-in для друзей, flip для обычной
+                const profileCard = document.getElementById('profile-card');
+                profileCard.classList.remove('flip-in', 'slide-in');
+                void profileCard.offsetWidth; // reflow
+                profileCard.classList.add(slideIn ? 'slide-in' : 'flip-in');
+
+                setStepDone('profile');
+                setStep('games');
+
                 clearInterval(progInterval);
                 clearInterval(timerInterval);
                 prog.style.width = '100%';
-                timerLabel.textContent = `профиль за ${elapsed} сек`;
                 timerTime.textContent = '✅';
-                timerEl.style.borderColor = 'var(--success)';
                 setTimeout(() => {
                     prog.classList.add('done');
                     timerEl.classList.remove('show');
-                    timerEl.style.borderColor = '';
-                }, 2500);
+                }, 3000);
 
                 const wVacBtn = document.getElementById('watch-vac-btn');
                 const wAchBtn = document.getElementById('watch-ach-btn');
@@ -1608,6 +1860,7 @@
                     };
                 }
 
+                setStep('prices');
                 callApi('/api/prices', { steam_id: currentSteamId }).then(p => {
                     const pp = document.getElementById('profile-price');
                     pp.classList.remove('hidden');
@@ -1617,11 +1870,13 @@
                     if (p.hint) sub = '⚠️ ' + p.hint;
                     else sub += ` • платных ${p.priced} • бесплатных ${p.free}`;
                     document.getElementById('pp-sub').textContent = sub;
+                    setStepDone('prices');
                 }).catch(() => {
                     const pp = document.getElementById('profile-price');
                     pp.classList.remove('hidden');
                     document.getElementById('pp-value').textContent = '—';
                     document.getElementById('pp-sub').textContent = 'Не удалось получить цены';
+                    setStepDone('prices');
                 });
 
                 registerLazy('badges-content', () => {
@@ -1631,11 +1886,9 @@
                             c.innerHTML = emptyState('Значки скрыты', 'Профиль скрыт настройками приватности', 'lock');
                             return;
                         }
-
                         const radius = 28;
                         const circ = 2 * Math.PI * radius;
                         const offset = circ * (1 - (b.progress || 0) / 100);
-
                         let h = `<div class="badges-summary">
                             <div class="badge-level-ring">
                                 <svg width="70" height="70" viewBox="0 0 70 70">
@@ -1656,7 +1909,6 @@
                                 </div>
                             </div>
                         </div>`;
-
                         if (b.badges && b.badges.length > 0) {
                             h += `<div class="badge-grid">`;
                             b.badges.forEach((bg, i) => {
@@ -1670,9 +1922,7 @@
                             });
                             h += `</div>`;
                         }
-
                         c.innerHTML = h;
-
                         setTimeout(() => {
                             const ring = c.querySelector('.badge-level-ring .fg');
                             if (ring) ring.style.strokeDashoffset = ring.dataset.offset;
@@ -1756,7 +2006,7 @@
                                     const sid = row.dataset.sid;
                                     if (!sid) return;
                                     haptic('medium'); soundClick();
-                                    input.value = sid; loadProfile(sid, true);
+                                    input.value = sid; loadProfile(sid, true, true); // slide-in для друга
                                 });
                             });
                         }
@@ -1774,56 +2024,44 @@
                         animateNumber(document.getElementById('stat-games'), g.total);
                         animateNumber(document.getElementById('stat-hours'), Math.round(g.hours_total));
                         animateNumber(document.getElementById('stat-2weeks'), g.hours_2weeks, ' ч');
-                        const c = document.getElementById('top-games');
-                        if (!g.top || g.top.length === 0) {
-                            c.innerHTML = emptyState('Игр не найдено', '', 'ghost');
-                            return;
-                        }
-                        c.innerHTML = '';
-                        g.top.slice(0, 10).forEach((gg, i) => {
-                            const row = document.createElement('div');
-                            row.className = 'game-row with-img';
-                            row.style.animationDelay = (i * 0.05) + 's';
-                            const img = gg.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${gg.appid}/header.jpg` : '';
-                            row.innerHTML = `
-                                <span class="game-name">
-                                    ${img ? `<img class="game-header-img" src="${img}" loading="lazy" decoding="async" onerror="this.style.display='none'">` : ''}
-                                    ${escapeHtml(gg.name)}
-                                </span>
-                                <span class="game-hours">${gg.hours} ч</span>
-                            `;
-                            c.appendChild(row);
-                        });
+                        setStepDone('games');
+                        setStep('ach');
+                        _lastGamesData = g.top || [];
+                        renderGamesList();
 
+                        // Lazy load Chart.js только когда нужен
                         const canvas = document.getElementById('hours-chart');
-                        if (canvas && window.Chart) {
-                            if (window._hoursChart) window._hoursChart.destroy();
-                            const top10 = g.top.slice(0, 10);
-                            const style = getComputedStyle(document.documentElement);
-                            const accentColor = style.getPropertyValue('--accent').trim() || '#e94560';
-                            const textColor = style.getPropertyValue('--text-dim').trim() || '#a0a0b0';
-                            window._hoursChart = new Chart(canvas, {
-                                type: 'bar',
-                                data: {
-                                    labels: top10.map(x => x.name.length > 20 ? x.name.slice(0,20)+'…' : x.name),
-                                    datasets: [{ label: 'Часы', data: top10.map(x => x.hours),
-                                        backgroundColor: accentColor + 'B3', borderColor: accentColor,
-                                        borderWidth: 2, borderRadius: 6 }]
-                                },
-                                options: {
-                                    responsive: true, maintainAspectRatio: false,
-                                    animation: { duration: 1200, easing: 'easeOutQuart' },
-                                    plugins: { legend: { display: false } },
-                                    scales: {
-                                        y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: 'rgba(160,160,176,0.15)' } },
-                                        x: { ticks: { color: textColor, font: { size: 9 } }, grid: { display: false } }
+                        if (canvas) {
+                            loadChartJS().then(() => {
+                                if (window._hoursChart) window._hoursChart.destroy();
+                                const top10 = g.top.slice(0, 10);
+                                const style = getComputedStyle(document.documentElement);
+                                const accentColor = style.getPropertyValue('--accent').trim() || '#e94560';
+                                const textColor = style.getPropertyValue('--text-dim').trim() || '#a0a0b0';
+                                window._hoursChart = new Chart(canvas, {
+                                    type: 'bar',
+                                    data: {
+                                        labels: top10.map(x => x.name.length > 20 ? x.name.slice(0,20)+'…' : x.name),
+                                        datasets: [{ label: 'Часы', data: top10.map(x => x.hours),
+                                            backgroundColor: accentColor + 'B3', borderColor: accentColor,
+                                            borderWidth: 2, borderRadius: 6 }]
+                                    },
+                                    options: {
+                                        responsive: true, maintainAspectRatio: false,
+                                        animation: { duration: 1200, easing: 'easeOutQuart' },
+                                        plugins: { legend: { display: false } },
+                                        scales: {
+                                            y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: 'rgba(160,160,176,0.15)' } },
+                                            x: { ticks: { color: textColor, font: { size: 9 } }, grid: { display: false } }
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            }).catch(() => {});
                         }
                     }).catch((e) => {
                         document.getElementById('top-games').innerHTML =
                             emptyState('Ошибка загрузки игр', e.message || '', 'ghost');
+                        setStepDone('games');
                     });
                 });
 
@@ -1853,7 +2091,7 @@
                             row.addEventListener('click', () => {
                                 haptic('medium'); soundClick();
                                 input.value = f.steam_id;
-                                loadProfile(f.steam_id, true);
+                                loadProfile(f.steam_id, true, true);
                             });
                             c.appendChild(row);
                         });
@@ -1997,6 +2235,7 @@
                                 rare.appendChild(row);
                             });
                         }
+                        setStepDone('ach');
                     });
                 });
 
@@ -2042,7 +2281,7 @@
             profileStack.length = 0;
             currentLoadedId = null;
             backBtn.classList.remove('visible');
-            loadProfile(raw, false);
+            loadProfile(raw, false, false);
         });
 
         favBtn.addEventListener('click', () => {
