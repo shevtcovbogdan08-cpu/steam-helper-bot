@@ -1,6 +1,6 @@
 """
-Steam Mini App — бот + веб-сервер + VAC-мониторинг + цели.
-Оптимизированная версия: batch-цены, единый скан достижений, пул соединений, фикс wishlist.
+Steam Mini App — оптимизированная версия.
+Диск-кэш, batch+individual цены, единый скан достижений, быстрый старт бота.
 """
 
 import asyncio
@@ -10,6 +10,7 @@ import random
 import sqlite3
 import logging
 import threading
+import json as _json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
@@ -46,12 +47,73 @@ log = logging.getLogger("SteamMiniApp")
 
 
 # ============================================================
-# ОПТИМИЗАЦИЯ: единая сессия с пулом соединений
+# СЕССИЯ С ПУЛОМ + ДИСК-КЭШ
 # ============================================================
 _session = requests.Session()
-_adapter = HTTPAdapter(pool_connections=50, pool_maxsize=50, max_retries=2)
+_adapter = HTTPAdapter(pool_connections=64, pool_maxsize=64, max_retries=2)
 _session.mount("https://", _adapter)
 _session.mount("http://", _adapter)
+
+_DISK_CACHE_FILE = "steam_cache.json"
+_disk_cache = {}
+_disk_lock = threading.Lock()
+_disk_loaded = False
+_disk_dirty = False
+
+
+def _load_disk_cache():
+    global _disk_cache, _disk_loaded
+    if _disk_loaded:
+        return
+    with _disk_lock:
+        if _disk_loaded:
+            return
+        try:
+            if os.path.exists(_DISK_CACHE_FILE):
+                with open(_DISK_CACHE_FILE, "r", encoding="utf-8") as f:
+                    _disk_cache = _json.load(f)
+                log.info(f"Диск-кэш загружен: {len(_disk_cache)} записей")
+        except Exception as e:
+            log.warning(f"disk cache load: {e}")
+            _disk_cache = {}
+        _disk_loaded = True
+
+
+def disk_cache_get(key, ttl):
+    _load_disk_cache()
+    v = _disk_cache.get(key)
+    if not v:
+        return None
+    if time.time() - v.get("ts", 0) > ttl:
+        return None
+    return v.get("data")
+
+
+def disk_cache_set(key, data):
+    global _disk_dirty
+    _load_disk_cache()
+    with _disk_lock:
+        _disk_cache[key] = {"ts": time.time(), "data": data}
+        _disk_dirty = True
+
+
+async def _disk_cache_saver():
+    """Фоновая запись кэша раз в 30 сек — не блокирует запросы."""
+    global _disk_dirty
+    while True:
+        await asyncio.sleep(30)
+        if not _disk_dirty:
+            continue
+        try:
+            with _disk_lock:
+                snapshot = dict(_disk_cache)
+                _disk_dirty = False
+            tmp = _DISK_CACHE_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                _json.dump(snapshot, f, ensure_ascii=False)
+            os.replace(tmp, _DISK_CACHE_FILE)
+        except Exception as e:
+            log.warning(f"disk cache save: {e}")
 
 
 # ============================================================
@@ -275,7 +337,7 @@ class SteamAPI:
                 result.extend(data.get("response", {}).get("players", []))
             except Exception as e:
                 log.warning(f"Friend batch error: {e}")
-            time.sleep(0.3)
+            time.sleep(0.2)
         return result
 
     def get_player_achievements(self, steamid, appid):
@@ -326,6 +388,19 @@ class SteamAPI:
             log.warning(f"Steam level error for {steamid}: {e}")
             return None
 
+    def _price_from_overview(self, pi):
+        if not pi:
+            return None
+        cur = pi.get("currency", "")
+        val = pi.get("initial", 0) / 100.0
+        if val <= 0:
+            return None
+        if cur == "RUB":   return val
+        if cur == "USD":   return val * _rates_cache["usd_to_rub"]
+        if cur == "KZT":   return val * _rates_cache["kzt_to_rub"]
+        if cur == "EUR":   return val * _rates_cache["eur_to_rub"]
+        return None
+
     def get_game_price_rub(self, appid):
         cached = _price_cache.get(appid)
         if cached and time.time() - cached[2] < _PRICE_TTL:
@@ -348,19 +423,8 @@ class SteamAPI:
                     if info.get("is_free"):
                         _price_cache[appid] = (0.0, True, time.time())
                         return 0.0, True, cc
-                    pi = info.get("price_overview")
-                    if not pi:
-                        break
-                    currency = pi.get("currency", "")
-                    initial = pi.get("initial", 0) / 100.0
-                    if initial <= 0:
-                        break
-                    if currency == "RUB": price_rub = initial
-                    elif currency == "USD": price_rub = initial * _rates_cache["usd_to_rub"]
-                    elif currency == "KZT": price_rub = initial * _rates_cache["kzt_to_rub"]
-                    elif currency == "EUR": price_rub = initial * _rates_cache["eur_to_rub"]
-                    else: price_rub = 0.0
-                    if price_rub > 0:
+                    price_rub = self._price_from_overview(info.get("price_overview"))
+                    if price_rub:
                         _price_cache[appid] = (price_rub, False, time.time())
                         return price_rub, False, cc
                     break
@@ -384,26 +448,40 @@ class SteamAPI:
         return 0.0, False, None
 
     # ---------------------------------------------------------
-    # ОПТИМИЗАЦИЯ: batch-цены — 100 игр за один запрос
+    # ОПТИМИЗАЦИЯ: batch + индивидуальный fallback для цен
     # ---------------------------------------------------------
     def get_game_prices_batch(self, appids):
-        """Возвращает {appid: (price_rub, is_free)}. Один запрос на 100 игр."""
+        """
+        Возвращает {appid: (price_rub, is_free, source)}.
+        Сначала batch (100 за 1 запрос), потом individual для непокрытых.
+        """
         appids = [a for a in appids if a]
         if not appids:
             return {}
 
         out = {}
         missing = []
+
+        # 1) из оперативного кэша
         for a in appids:
             cached = _price_cache.get(a)
             if cached and time.time() - cached[2] < _PRICE_TTL:
-                out[a] = (cached[0], cached[1])
+                out[a] = (cached[0], cached[1], "cache")
             else:
                 missing.append(a)
 
-        if not missing:
-            return out
+        # 2) из диск-кэша
+        still_missing = []
+        for a in missing:
+            disk_val = disk_cache_get(f"price_{a}", _PRICE_TTL)
+            if disk_val is not None:
+                out[a] = (disk_val[0], disk_val[1], "disk")
+                _price_cache[a] = (disk_val[0], disk_val[1], time.time())
+            else:
+                still_missing.append(a)
+        missing = still_missing
 
+        # 3) batch — 100 игр за 1 запрос
         for cc in REGIONS_ORDER:
             still = [a for a in missing if a not in out]
             if not still:
@@ -430,32 +508,41 @@ class SteamAPI:
                             continue
                         info = item.get("data", {}) or {}
                         if info.get("is_free"):
-                            out[appid] = (0.0, True)
+                            out[appid] = (0.0, True, cc)
                             continue
-                        pi = info.get("price_overview")
-                        if not pi:
-                            out[appid] = (0.0, False)
-                            continue
-                        cur = pi.get("currency", "")
-                        val = pi.get("initial", 0) / 100.0
-                        if val <= 0:
-                            out[appid] = (0.0, False)
-                            continue
-                        if cur == "RUB":   price = val
-                        elif cur == "USD": price = val * _rates_cache["usd_to_rub"]
-                        elif cur == "KZT": price = val * _rates_cache["kzt_to_rub"]
-                        elif cur == "EUR": price = val * _rates_cache["eur_to_rub"]
-                        else:              price = 0.0
-                        if price > 0:
-                            out[appid] = (price, False)
+                        price = self._price_from_overview(info.get("price_overview"))
+                        if price and price > 0:
+                            out[appid] = (price, False, cc)
+                        elif info.get("price_overview") is None and info.get("is_free") is False:
+                            # не free и нет price_overview — обычно DLC/удалённая игра
+                            pass
                 except Exception as e:
                     log.debug(f"batch price {cc}: {e}")
 
-        for a in appids:
-            out.setdefault(a, (0.0, False))
+        # 4) individual fallback для тех, кто не нашёлся в batch
+        still_missing = [a for a in appids if a not in out]
+        if still_missing:
+            log.info(f"Batch не покрыл {len(still_missing)} игр — individual fallback")
 
-        for appid, (price, is_free) in out.items():
+            def fetch_one(appid):
+                try:
+                    price, is_free, src = self.get_game_price_rub(appid)
+                    return appid, price, is_free, src
+                except Exception:
+                    return appid, 0.0, False, None
+
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                for appid, price, is_free, src in ex.map(fetch_one, still_missing):
+                    out[appid] = (price, is_free, src or "fallback")
+
+        # 5) всё что осталось — 0
+        for a in appids:
+            out.setdefault(a, (0.0, False, None))
+
+        # 6) в кэши
+        for appid, (price, is_free, _) in out.items():
             _price_cache[appid] = (price, is_free, time.time())
+            disk_cache_set(f"price_{appid}", (price, is_free))
 
         return out
 
@@ -493,6 +580,10 @@ class SteamAPI:
             return []
 
     def get_market_price_rub(self, market_hash_name, appid=730, currency=5):
+        key = f"mkt_{appid}_{market_hash_name}"
+        cached = disk_cache_get(key, 6 * 3600)
+        if cached is not None:
+            return cached
         try:
             r = _session.get(f"{self.COMMUNITY}/market/priceoverview/",
                              params={"appid": appid, "currency": currency,
@@ -509,7 +600,9 @@ class SteamAPI:
             clean = price_str.replace(" ", "").replace("₽", "").replace(",", ".")
             clean = clean.replace("p.", "").replace("руб.", "")
             try:
-                return float(clean)
+                val = float(clean)
+                disk_cache_set(key, val)
+                return val
             except ValueError:
                 return 0.0
         except Exception:
@@ -542,17 +635,21 @@ def _get_font_safe(size, bold=False):
 
 
 # ============================================================
-# ОПТИМИЗАЦИЯ: единый скан достижений (общий кэш 6 часов)
+# ЕДИНЫЙ СКАН ДОСТИЖЕНИЙ (кэш 6ч в памяти + диск)
 # ============================================================
 _scan_cache = {}
 _SCAN_TTL = 6 * 3600
 
 
 def scan_achievements_cached(steam_id, games, max_games=None):
-    key = f"{steam_id}_{max_games or 'all'}"
+    key = f"scan_{steam_id}_{max_games or 'all'}"
     v = _scan_cache.get(key)
     if v and time.time() - v[0] < _SCAN_TTL:
         return v[1]
+    disk_v = disk_cache_get(key, _SCAN_TTL)
+    if disk_v is not None:
+        _scan_cache[key] = (time.time(), disk_v)
+        return disk_v
 
     played = sorted(
         [g for g in games if g.get("appid") and g.get("playtime_forever", 0) > 0],
@@ -605,7 +702,7 @@ def scan_achievements_cached(steam_id, games, max_games=None):
         except Exception:
             return None
 
-    with ThreadPoolExecutor(max_workers=20) as ex:
+    with ThreadPoolExecutor(max_workers=24) as ex:
         for r in ex.map(process, played):
             if not r:
                 continue
@@ -622,6 +719,7 @@ def scan_achievements_cached(steam_id, games, max_games=None):
     result["platinums"].sort(key=lambda x: x["hours"], reverse=True)
     result["rare"].sort(key=lambda x: x["percent"])
     _scan_cache[key] = (time.time(), result)
+    disk_cache_set(key, result)
     return result
 
 
@@ -666,8 +764,13 @@ async def cmd_my_watch(message: Message):
 
 
 async def start_bot():
+    # Убираем webhook перед polling — быстрее поднимается
+    try:
+        await bot.delete_webhook(drop_pending_updates=True)
+    except Exception:
+        pass
     log.info("Telegram-бот запущен")
-    await dp.start_polling(bot)
+    await dp.start_polling(bot, allowed_updates=["message", "callback_query"])
 
 
 # ============================================================
@@ -775,11 +878,11 @@ async def favicon():
 
 @app.get("/health")
 async def health():
-    update_rates()
     return {"status": "ok",
             "usd_to_rub": round(_rates_cache["usd_to_rub"], 2),
             "price_cache_size": len(_price_cache),
             "scan_cache_size": len(_scan_cache),
+            "disk_cache_size": len(_disk_cache),
             "subscriptions": len(get_all_subscriptions())}
 
 
@@ -980,7 +1083,7 @@ async def api_friends_top(request: Request):
 
 
 # ============================================================
-# ЦЕЛИ (оптимизировано — общий кэш достижений)
+# ЦЕЛИ
 # ============================================================
 @app.post("/api/goals")
 async def api_goals(request: Request):
@@ -1022,19 +1125,9 @@ async def api_goals(request: Request):
             goals.append({
                 "icon": "🎖️",
                 "title": f"Уровень Steam: {current_lvl}",
-                "current": xp_in_level,
-                "target": xp_needed,
+                "current": xp_in_level, "target": xp_needed,
                 "unit": f"XP (осталось {xp_left})",
                 "hint": f"Прогресс: {percent}% • всего XP: {xp_current}",
-            })
-        else:
-            xp = game_count * 10 + sum(g.get("playtime_forever", 0) for g in games) // 100
-            current_lvl = max(1, int((xp / 100) ** 0.5) + 1)
-            goals.append({
-                "icon": "🎖️", "title": f"Уровень {current_lvl + 1}",
-                "current": xp % 100, "target": 100,
-                "unit": "XP до след.",
-                "hint": "Играй чаще чтобы поднять уровень",
             })
 
         scan = await asyncio.to_thread(scan_achievements_cached, steam_id, games, 100)
@@ -1062,7 +1155,7 @@ async def api_goals(request: Request):
 
 
 # ============================================================
-# ДОСТИЖЕНИЯ (оптимизировано — общий кэш)
+# ДОСТИЖЕНИЯ
 # ============================================================
 @app.post("/api/achievements")
 async def api_achievements(request: Request):
@@ -1089,7 +1182,7 @@ async def api_achievements(request: Request):
 
 
 # ============================================================
-# ЦЕНЫ (оптимизировано — batch по 100 игр)
+# ЦЕНЫ — batch + individual fallback, точная сумма
 # ============================================================
 @app.post("/api/prices")
 async def api_prices(request: Request):
@@ -1108,7 +1201,7 @@ async def api_prices(request: Request):
         total_rub = 0.0
         priced = free = unavailable = 0
         for appid in appids:
-            price, is_free = prices.get(appid, (0.0, False))
+            price, is_free, _src = prices.get(appid, (0.0, False, None))
             if is_free:
                 free += 1
             elif price > 0:
@@ -1116,14 +1209,11 @@ async def api_prices(request: Request):
                 priced += 1
             else:
                 unavailable += 1
-        hint = None
-        if priced == 0 and unavailable > 0:
-            hint = "Steam Store API недоступен с сервера"
+
         return JSONResponse({
             "total_rub": round(total_rub, 2),
             "priced": priced, "free": free,
             "unavailable": unavailable, "checked": len(appids),
-            "hint": hint,
         })
     except Exception as e:
         log.exception("api_prices")
@@ -1160,9 +1250,9 @@ async def api_inventory(request: Request):
         prices = {}
         def fetch_price(it):
             price = api.get_market_price_rub(it["name"], appid=730, currency=5)
-            time.sleep(1.2)
+            time.sleep(0.8)
             return it["name"], price, it["amount"], it.get("icon", "")
-        with ThreadPoolExecutor(max_workers=2) as ex:
+        with ThreadPoolExecutor(max_workers=3) as ex:
             for name, price, amount, icon in ex.map(fetch_price, unique):
                 if price > 0:
                     prices[name] = {"price": price, "amount": amount, "icon": icon}
@@ -1182,7 +1272,7 @@ async def api_inventory(request: Request):
 
 
 # ============================================================
-# WISHLIST (ИСПРАВЛЕНО: _req(url, ...) вместо _req("GET", url, ...))
+# WISHLIST (ФИКС: _req(url, ...))
 # ============================================================
 @app.post("/api/wishlist")
 async def api_wishlist(request: Request):
@@ -1194,7 +1284,7 @@ async def api_wishlist(request: Request):
 
         url = f"{api.BASE}/IWishlistService/GetWishlist/v1/"
         try:
-            r = api._req(url, {"steamid": steam_id})   # ✅ ФИКС
+            r = api._req(url, {"steamid": steam_id})
             if r.status_code != 200:
                 return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                       "hint": "Wishlist недоступен или скрыт в настройках Steam"})
@@ -1207,16 +1297,13 @@ async def api_wishlist(request: Request):
         if not isinstance(json_data, dict):
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist пуст или скрыт"})
-
         resp = json_data.get("response", {})
         if not isinstance(resp, dict):
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist пуст или скрыт"})
-
         items_raw = resp.get("items", [])
         if not isinstance(items_raw, list):
             items_raw = []
-
         if not items_raw:
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist пуст или скрыт"})
@@ -1245,24 +1332,18 @@ async def api_wishlist(request: Request):
                         name = db.get("name", name)
                         if db.get("is_free"):
                             return {"name": name, "price": 0.0, "is_free": True}
-                        pi = db.get("price_overview")
-                        if pi:
-                            initial = pi.get("initial", 0) / 100.0
-                            currency = pi.get("currency", "")
-                            if currency == "RUB": return {"name": name, "price": initial, "is_free": False}
-                            elif currency == "USD": return {"name": name, "price": initial * _rates_cache["usd_to_rub"], "is_free": False}
-                            elif currency == "KZT": return {"name": name, "price": initial * _rates_cache["kzt_to_rub"], "is_free": False}
-                            elif currency == "EUR": return {"name": name, "price": initial * _rates_cache["eur_to_rub"], "is_free": False}
+                        price = api._price_from_overview(db.get("price_overview"))
+                        if price:
+                            return {"name": name, "price": price, "is_free": False}
                         return {"name": name, "price": 0.0, "is_free": False}
             except Exception as e:
                 log.debug(f"wishlist error {appid}: {e}")
             return {"name": name, "price": 0.0, "is_free": False}
 
         results = []
-        with ThreadPoolExecutor(max_workers=3) as ex:
+        with ThreadPoolExecutor(max_workers=4) as ex:
             for res in ex.map(fetch_item_info, top_items):
                 if res: results.append(res)
-                time.sleep(0.1)
         total_rub = sum(x["price"] for x in results if x["price"] > 0)
         results.sort(key=lambda x: x["price"], reverse=True)
         return JSONResponse({
@@ -1277,7 +1358,7 @@ async def api_wishlist(request: Request):
 
 
 # ============================================================
-# CS2 / DOTA STATS
+# CS2 / DOTA
 # ============================================================
 @app.post("/api/cs2_stats")
 async def api_cs2_stats(request: Request):
@@ -1323,7 +1404,7 @@ async def api_cs2_stats(request: Request):
 
 
 # ============================================================
-# РЕДКОСТЬ (оптимизировано — общий кэш достижений)
+# РЕДКОСТЬ
 # ============================================================
 @app.post("/api/rarity")
 async def api_rarity(request: Request):
@@ -1353,7 +1434,7 @@ async def api_rarity(request: Request):
 
 
 # ============================================================
-# WRAPPED (оптимизировано — общий кэш достижений)
+# WRAPPED
 # ============================================================
 @app.post("/api/wrapped")
 async def api_wrapped(request: Request):
@@ -1370,7 +1451,6 @@ async def api_wrapped(request: Request):
             raise HTTPException(status_code=404, detail="Библиотека пуста")
         total_hours = sum(g.get("playtime_forever", 0) for g in games) / 60
         hours_2weeks = sum(g.get("playtime_2weeks", 0) for g in games) / 60
-
         scan = await asyncio.to_thread(scan_achievements_cached, steam_id, games, 50)
         total_ach = scan["total_achievements"]
         platinums = len(scan["platinums"])
@@ -1466,16 +1546,23 @@ async def api_compare_multi(request: Request):
 
 
 # ============================================================
-# ЗАПУСК
+# ЗАПУСК — бот первым, курсы в фоне
 # ============================================================
 async def main():
     init_db()
-    update_rates()
-    config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="info")
+    _load_disk_cache()
+    # бот стартует первым — быстрый ответ на /start
+    asyncio.create_task(asyncio.to_thread(update_rates))
+    config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(config)
     log.info(f"Запуск на порту {PORT}")
     log.info(f"WebApp URL: {WEBAPP_URL}")
-    await asyncio.gather(server.serve(), start_bot(), monitor_subscriptions())
+    await asyncio.gather(
+        start_bot(),
+        server.serve(),
+        monitor_subscriptions(),
+        _disk_cache_saver(),
+    )
 
 
 if __name__ == "__main__":
