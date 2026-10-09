@@ -1816,7 +1816,6 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
   }
 }
 
-// === Common games ===
 document.getElementById('common-btn')?.addEventListener('click', async () => {
   haptic('medium'); soundClick();
   const id2 = document.getElementById('common-id').value.trim();
@@ -1838,7 +1837,6 @@ document.getElementById('common-btn')?.addEventListener('click', async () => {
   } catch(e) { morphTo(c, emptyState('Ошибка', e.message, 'ghost')); }
 });
 
-// === Compare multi ===
 document.getElementById('compare-btn')?.addEventListener('click', async () => {
   haptic('medium'); soundClick();
   const ids = [];
@@ -1872,7 +1870,6 @@ document.getElementById('compare-btn')?.addEventListener('click', async () => {
   } catch(e) { morphTo(c, emptyState('Ошибка', e.message, 'ghost')); }
 });
 
-// === Fav button ===
 favBtn.addEventListener('click', () => {
   haptic('medium'); soundClick();
   if (!window.currentSteamId) { showToast('Сначала загрузите профиль', 'warning'); return; }
@@ -1889,7 +1886,6 @@ favBtn.addEventListener('click', () => {
   renderFavorites();
 });
 
-// === Load button ===
 loadBtn.addEventListener('click', () => {
   const raw = input.value.trim();
   if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
@@ -1897,7 +1893,6 @@ loadBtn.addEventListener('click', () => {
 });
 input.addEventListener('keypress', e => { if (e.key === 'Enter') loadBtn.click(); });
 
-// === Init theme color for Telegram header ===
 if (tg) {
   try { tg.setHeaderColor('#0f0f1e'); tg.setBackgroundColor('#0f0f1e'); } catch(e) {}
 }
