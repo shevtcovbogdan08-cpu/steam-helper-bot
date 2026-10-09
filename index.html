@@ -1739,4 +1739,168 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     });
 
     registerLazy('cs2-stats-content', () => {
-      callApi('/api/cs2_stats', {steam_id: sid
+      callApi('/api/cs2_stats', {steam_id: sid}).then(r => {
+        const c = document.getElementById('cs2-stats-content');
+        if (!r.games?.length) { morphTo(c, emptyState('Нет статистики CS2', 'Игра не запускалась или скрыто', 'ghost')); return; }
+        let h = '';
+        r.games.forEach(g => {
+          h += `<div class="info-line" style="font-size:1em;font-weight:700;color:var(--warning);padding:10px 0 4px">${escapeHtml(g.name)}</div>`;
+          g.fields.forEach((f, i) => {
+            h += `<div class="game-row" style="animation-delay:${i*0.02}s">
+              <span class="game-name">${escapeHtml(f.label)}</span>
+              <span class="game-hours">${escapeHtml(String(f.value))}</span></div>`;
+          });
+        });
+        morphTo(c, h);
+      }).catch(e => morphTo(document.getElementById('cs2-stats-content'), emptyState('CS2 недоступно', e.message, 'ghost')));
+    });
+
+    registerLazy('rarity-content', () => {
+      callApi('/api/rarity', {steam_id: sid}).then(r => {
+        const c = document.getElementById('rarity-content');
+        let h = `<div class="info-line" style="font-size:1.2em;font-weight:700;color:var(--accent);padding:8px 0 14px">${escapeHtml(r.rank)}</div>
+          <div class="stats-grid">
+            <div class="stat-item"><div class="stat-value">${r.score}</div><div class="stat-label">Score</div></div>
+            <div class="stat-item"><div class="stat-value">${r.percentile}%</div><div class="stat-label">Процентиль</div></div>
+            <div class="stat-item"><div class="stat-value">${r.games}</div><div class="stat-label">Игр</div></div>
+            <div class="stat-item"><div class="stat-value">${r.achievements}</div><div class="stat-label">Ачивок</div></div>
+            <div class="stat-item"><div class="stat-value">${r.hours}</div><div class="stat-label">Часов</div></div>
+            <div class="stat-item"><div class="stat-value">${r.platinums}</div><div class="stat-label">Платин</div></div>
+          </div>`;
+        morphTo(c, h);
+      }).catch(e => morphTo(document.getElementById('rarity-content'), emptyState('Ошибка', e.message, 'ghost')));
+    });
+
+    registerLazy('plats-list', () => {
+      callApi('/api/achievements', {steam_id: sid}).then(a => {
+        const c = document.getElementById('plats-list');
+        const info = document.getElementById('plat-info');
+        info.innerHTML = `💎 Платин: <b>${a.platinums}</b> • Всего ачивок: ${a.total_achievements} • Просканировано: ${a.scanned_games}/${a.total_games}`;
+        if (!a.list?.length) { morphTo(c, emptyState('Платин нет', 'Пройди игру на 100%', 'ghost')); return; }
+        let h = '';
+        a.list.forEach((p, i) => {
+          const img = p.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${p.appid}/header.jpg` : '';
+          h += `<div class="game-row with-img" style="animation-delay:${i*0.03}s">
+            <span class="game-name" data-copy="${escapeHtml(p.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : '💎'}${escapeHtml(p.name)}</span>
+            <span class="game-hours">${p.achieved}/${p.total} • ${p.hours} ч</span></div>`;
+        });
+        morphTo(c, h);
+        setTimeout(() => c.querySelectorAll('[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)), 100);
+      }).catch(e => morphTo(document.getElementById('plats-list'), emptyState('Ошибка', e.message, 'ghost')));
+    });
+
+    registerLazy('rare-list', () => {
+      callApi('/api/achievements', {steam_id: sid}).then(a => {
+        const c = document.getElementById('rare-list');
+        if (!a.rare?.length) { morphTo(c, emptyState('Редких достижений нет', 'Или скрыто', 'ghost')); return; }
+        let h = '';
+        a.rare.slice(0, 30).forEach((r, i) => {
+          h += `<div class="rare-row" style="animation-delay:${i*0.03}s">
+            <div style="flex:1;min-width:0">
+              <div style="color:var(--text-dim);font-size:.78em">${escapeHtml(r.game)}</div>
+              <div style="color:var(--text);font-size:.9em">${escapeHtml(r.name)}</div>
+            </div>
+            <span class="rare-percent">${r.percent.toFixed(1)}%</span></div>`;
+        });
+        morphTo(c, h);
+      }).catch(e => morphTo(document.getElementById('rare-list'), emptyState('Ошибка', e.message, 'ghost')));
+    });
+
+  } catch (e) {
+    clearInterval(pi); clearInterval(ti);
+    prog.classList.add('done'); timerEl.classList.remove('show');
+    loadingEl.classList.add('hidden'); loadBtn.disabled = false;
+    hideError(); showError(e.message || 'Ошибка загрузки');
+    hapticNotify('error'); soundError();
+    withViewTransition(() => { resultEl.classList.add('hidden'); });
+  }
+}
+
+// === Common games ===
+document.getElementById('common-btn')?.addEventListener('click', async () => {
+  haptic('medium'); soundClick();
+  const id2 = document.getElementById('common-id').value.trim();
+  if (!id2) { showToast('Введите SteamID друга', 'warning'); return; }
+  const c = document.getElementById('common-content');
+  c.innerHTML = '<div class="progress-bar"></div>';
+  try {
+    const r = await callApi('/api/common_games', {steam_id: window.currentSteamId, steam_id2: id2});
+    if (!r.count) { morphTo(c, emptyState('Общих игр нет', `У первого: ${r.games_1}, у второго: ${r.games_2}`, 'ghost')); return; }
+    let h = `<div class="info-line">🔗 Общих игр: <b>${r.count}</b> • Библиотеки: ${r.games_1} / ${r.games_2}</div>`;
+    r.items.slice(0, 20).forEach((g, i) => {
+      const img = g.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg` : '';
+      h += `<div class="game-row with-img" style="animation-delay:${i*0.03}s">
+        <span class="game-name" data-copy="${escapeHtml(g.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : ''}${escapeHtml(g.name)}</span>
+        <span class="game-hours">${g.hours_1} / ${g.hours_2} ч</span></div>`;
+    });
+    morphTo(c, h);
+    setTimeout(() => c.querySelectorAll('[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)), 100);
+  } catch(e) { morphTo(c, emptyState('Ошибка', e.message, 'ghost')); }
+});
+
+// === Compare multi ===
+document.getElementById('compare-btn')?.addEventListener('click', async () => {
+  haptic('medium'); soundClick();
+  const ids = [];
+  if (window.currentSteamId) ids.push(window.currentSteamId);
+  ['compare-id2','compare-id3','compare-id4','compare-id5'].forEach(id => {
+    const v = document.getElementById(id).value.trim();
+    if (v) ids.push(v);
+  });
+  if (ids.length < 2) { showToast('Введите хотя бы один доп. SteamID', 'warning'); return; }
+  const c = document.getElementById('compare-content');
+  c.innerHTML = '<div class="progress-bar"></div>';
+  try {
+    const r = await callApi('/api/compare_multi', {steam_ids: ids});
+    let h = '<div class="compare-grid">';
+    r.profiles.forEach(p => {
+      const won = (p.nickname === r.winner_games) || (p.nickname === r.winner_hours);
+      h += `<div class="compare-card ${won ? 'compare-winner' : ''}">
+        ${p.avatar ? `<img class="compare-avatar" src="${escapeHtml(p.avatar)}" loading="lazy">` : '<div class="compare-avatar"></div>'}
+        <div style="flex:1;min-width:0">
+          <div class="compare-name">${escapeHtml(p.nickname || '—')}${p.vac ? ' 🛡' : ''}</div>
+          ${p.error ? `<div class="compare-stat" style="color:var(--danger)">${escapeHtml(p.error)}</div>` : `
+            <div class="compare-stat">🎮 Игр: <b>${p.games}</b></div>
+            <div class="compare-stat">⏱️ Часов: <b>${p.hours}</b></div>
+            <div class="compare-stat">🔥 За 2 нед: <b>${p.hours_2weeks}</b> ч</div>`}
+        </div></div>`;
+    });
+    h += '</div>';
+    if (r.winner_games) h += `<div class="info-line" style="margin-top:10px">🏆 Больше игр: <b>${escapeHtml(r.winner_games)}</b></div>`;
+    if (r.winner_hours) h += `<div class="info-line">⏱️ Больше часов: <b>${escapeHtml(r.winner_hours)}</b></div>`;
+    morphTo(c, h);
+  } catch(e) { morphTo(c, emptyState('Ошибка', e.message, 'ghost')); }
+});
+
+// === Fav button ===
+favBtn.addEventListener('click', () => {
+  haptic('medium'); soundClick();
+  if (!window.currentSteamId) { showToast('Сначала загрузите профиль', 'warning'); return; }
+  const favs = getFavorites();
+  const exists = favs.find(f => f.id === window.currentSteamId);
+  if (exists) {
+    localStorage.setItem(FAV_KEY, JSON.stringify(favs.filter(f => f.id !== window.currentSteamId)));
+    showToast('Удалено из избранного', 'info');
+  } else {
+    favs.unshift({id: window.currentSteamId, name: window.currentNickname || window.currentSteamId});
+    localStorage.setItem(FAV_KEY, JSON.stringify(favs.slice(0, 20)));
+    showToast('Добавлено в избранное', 'success');
+  }
+  renderFavorites();
+});
+
+// === Load button ===
+loadBtn.addEventListener('click', () => {
+  const raw = input.value.trim();
+  if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
+  loadProfile(raw, true, false);
+});
+input.addEventListener('keypress', e => { if (e.key === 'Enter') loadBtn.click(); });
+
+// === Init theme color for Telegram header ===
+if (tg) {
+  try { tg.setHeaderColor('#0f0f1e'); tg.setBackgroundColor('#0f0f1e'); } catch(e) {}
+}
+</script>
+</body>
+</html>
