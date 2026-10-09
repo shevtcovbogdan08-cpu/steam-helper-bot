@@ -1,8 +1,6 @@
 """
-Steam Mini App — v5.
-Фиксы: resolve_id (vanity + 17-значные ID), friend_summaries (fallback при 403),
-wishlist (ru→kz→us + cache v2), друзья (hint), достижения (все игры + ретраи),
-Wrapped PNG (чёткий), инвентарь (3 ретрая + кэш).
+Steam Mini App — v6.
+Изменения: убрана Dota 2, расширена статистика CS2 (14 полей + K/D + HS%).
 """
 
 import asyncio
@@ -363,9 +361,6 @@ class SteamAPI:
                 return [], "Список друзей скрыт настройками приватности Steam"
             return [], "Не удалось загрузить список друзей"
 
-    # ---------------------------------------------------------
-    # ФИКС: при 403 на пачке — fallback по одному
-    # ---------------------------------------------------------
     def get_friend_summaries(self, steamids):
         if not steamids:
             return []
@@ -664,15 +659,11 @@ class SteamAPI:
 api = SteamAPI(STEAM_API_KEY)
 
 
-# ============================================================
-# ФИКС: resolve_id — vanity + 17-значные ID
-# ============================================================
 def resolve_id(text: str) -> str:
     text = (text or "").strip().rstrip("/")
     if not text:
         return text
 
-    # URL профиля
     if "steamcommunity.com" in text:
         if "/id/" in text:
             vanity = text.split("/id/")[-1].strip("/").split("/")[0]
@@ -683,11 +674,9 @@ def resolve_id(text: str) -> str:
         if "/profiles/" in text:
             return text.split("/profiles/")[-1].strip("/").split("/")[0]
 
-    # уже 17-значный SteamID
     if text.isdigit() and len(text) == 17:
         return text
 
-    # пробуем как vanity-имя
     try:
         return api.resolve_vanity(text)
     except Exception:
@@ -1026,7 +1015,7 @@ async def api_unsubscribe(request: Request):
 
 
 # ============================================================
-# ПРОФИЛЬ — теперь с понятным сообщением при ошибке
+# ПРОФИЛЬ
 # ============================================================
 @app.post("/api/profile")
 async def api_profile(request: Request):
@@ -1475,48 +1464,66 @@ async def api_wishlist(request: Request):
 
 
 # ============================================================
-# CS2 / DOTA
+# CS2 STATS (Dota 2 убрана, +8 полей, K/D, HS%)
 # ============================================================
 @app.post("/api/cs2_stats")
 async def api_cs2_stats(request: Request):
     try:
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        games_meta = {
-            730: {"name": "CS2", "fields": [
-                ("total_kills", "🔫 Убийств"), ("total_deaths", "💀 Смертей"),
-                ("total_wins", "🏆 Побед"), ("total_matches_played", "🎮 Матчей"),
-                ("total_damage_done", "💥 Урона"),
-                ("total_headshot_kills", "🎯 Хедшотов"),
-                ("total_rounds_played", "⏱️ Раундов"),
-                ("total_bombs_planted", "💣 Бомб заложено")]},
-            570: {"name": "Dota 2", "fields": [
-                ("victory", "🏆 Побед"), ("losses", "💀 Поражений"),
-                ("kills", "🔫 Убийств"), ("deaths", "⚰️ Смертей"),
-                ("assists", "🤝 Ассистов"), ("gold", "💰 Золота"),
-                ("last_hits", "🎯 Добиваний")]},
-        }
-        result = []
-        def load(appid, meta):
-            stats_map = api.get_user_stats_for_game(steam_id, appid)
-            return None if not stats_map else {"name": meta["name"], "stats": stats_map}
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            futures = {appid: ex.submit(load, appid, meta) for appid, meta in games_meta.items()}
-            for appid, fut in futures.items():
-                res = fut.result()
-                if not res: continue
-                meta = games_meta[appid]
-                fields = [{"label": lbl, "value": res["stats"][k]}
-                          for k, lbl in meta["fields"] if k in res["stats"]]
-                if appid == 730:
-                    k = res["stats"].get("total_kills", 0)
-                    d = res["stats"].get("total_deaths", 1) or 1
-                    hs = res["stats"].get("total_headshot_kills", 0)
-                    fields.append({"label": "⚡ K/D", "value": round(k / d, 2)})
-                    if k: fields.append({"label": "🎯 HS %", "value": f"{round(hs / k * 100, 1)}%"})
-                result.append({"name": meta["name"], "fields": fields})
+
+        stats_map = api.get_user_stats_for_game(steam_id, 730)
+        if not stats_map:
+            return JSONResponse({"games": []})
+
+        fields_map = [
+            ("total_kills", "🔫 Убийств"),
+            ("total_deaths", "💀 Смертей"),
+            ("total_wins", "🏆 Побед"),
+            ("total_matches_played", "🎮 Матчей"),
+            ("total_damage_done", "💥 Урона"),
+            ("total_headshot_kills", "🎯 Хедшотов"),
+            ("total_rounds_played", "⏱️ Раундов"),
+            ("total_bombs_planted", "💣 Бомб заложено"),
+            ("total_bombs_defused", "🧯 Бомб разминировано"),
+            ("total_mvps", "⭐ MVP"),
+            ("total_weapons_donated", "🎁 Оружия отдано"),
+            ("total_money_earned", "💰 Денег заработано"),
+            ("total_kills_knife", "🔪 Убийств ножом"),
+            ("total_kills_taser", "⚡ Убийств тазером"),
+            ("total_shots_fired", "🔫 Выстрелов сделано"),
+            ("total_shots_hit", "🎯 Выстрелов в цель"),
+        ]
+
+        fields = [{"label": lbl, "value": stats_map[k]}
+                  for k, lbl in fields_map if k in stats_map]
+
+        # K/D
+        k = stats_map.get("total_kills", 0)
+        d = stats_map.get("total_deaths", 1) or 1
+        hs = stats_map.get("total_headshot_kills", 0)
+        if k or d > 1:
+            fields.append({"label": "⚡ K/D", "value": round(k / d, 2)})
+        if k:
+            fields.append({"label": "🎯 HS %", "value": f"{round(hs / k * 100, 1)}%"})
+
+        # точность стрельбы
+        sf = stats_map.get("total_shots_fired", 0)
+        sh = stats_map.get("total_shots_hit", 0)
+        if sf and sh:
+            fields.append({"label": "🎯 Точность", "value": f"{round(sh / sf * 100, 1)}%"})
+
+        # winrate
+        if k or stats_map.get("total_matches_played"):
+            matches = stats_map.get("total_matches_played", 0)
+            wins = stats_map.get("total_wins", 0)
+            if matches:
+                fields.append({"label": "🏅 Winrate", "value": f"{round(wins / matches * 100, 1)}%"})
+
+        result = [{"name": "CS2", "fields": fields}]
         return JSONResponse({"games": result})
     except Exception as e:
+        log.exception("api_cs2_stats")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
