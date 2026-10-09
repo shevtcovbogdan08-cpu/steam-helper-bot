@@ -1,6 +1,6 @@
 """
-Steam Mini App — v9.
-Фикс: circuit breaker при массовых 429 от Steam Store API + автопереход на SteamSpy.
+Steam Mini App — v10.
+Добавлено: timecreated в profile, /api/badges (значки Steam + XP).
 """
 
 import asyncio
@@ -50,13 +50,9 @@ log = logging.getLogger("SteamMiniApp")
 # CIRCUIT BREAKER ДЛЯ STORE API
 # ============================================================
 class StoreCircuitBreaker:
-    """
-    Если подряд идёт N запросов с 429 — временно отключаем Store API,
-    используем SteamSpy. Автоматически восстанавливается через cooldown.
-    """
     def __init__(self, threshold=5, cooldown=15 * 60):
-        self.threshold = threshold       # сколько 429 подряд до срабатывания
-        self.cooldown = cooldown         # сколько секунд "молчим" (по умолчанию 15 мин)
+        self.threshold = threshold
+        self.cooldown = cooldown
         self.consecutive_429 = 0
         self.blocked_until = 0
         self._lock = threading.Lock()
@@ -497,6 +493,7 @@ class SteamAPI:
                 "player_xp": resp.get("player_xp", 0),
                 "xp_needed_to_level_up": resp.get("player_xp_needed_to_level_up", 0),
                 "xp_needed_current_level": resp.get("player_xp_needed_current_level", 0),
+                "badges": resp.get("badges", []) or [],
             }
         except Exception as e:
             log.warning(f"Steam level error for {steamid}: {e}")
@@ -515,9 +512,7 @@ class SteamAPI:
         if cur == "EUR":   return val * _rates_cache["eur_to_rub"]
         return None
 
-    # ---------------- STEAMSPY FALLBACK ----------------
     def _steamspy_price(self, appid):
-        """SteamSpy не банит. Возвращает (price_rub, is_free) или None."""
         cache_key = f"spy_{appid}"
         cached = disk_cache_get(cache_key, _PRICE_TTL)
         if cached is not None:
@@ -535,7 +530,6 @@ class SteamAPI:
                 result = (price_rub, False)
                 disk_cache_set(cache_key, result)
                 return result
-            # бесплатные игры SteamSpy отмечает price=0 и часто без внятных данных
             if data.get("price") == 0 and data.get("owners"):
                 result = (0.0, True)
                 disk_cache_set(cache_key, result)
@@ -549,7 +543,6 @@ class SteamAPI:
         if cached and time.time() - cached[2] < _PRICE_TTL:
             return cached[0], cached[1], "cache"
 
-        # Store API забанен? — сразу SteamSpy
         if _store_breaker.is_blocked():
             spy = self._steamspy_price(appid)
             if spy is not None:
@@ -590,7 +583,6 @@ class SteamAPI:
                     time.sleep(0.5)
                     continue
 
-        # Store не дал — SteamSpy
         spy = self._steamspy_price(appid)
         if spy is not None:
             _price_cache[appid] = (spy[0], spy[1], time.time())
@@ -647,7 +639,6 @@ class SteamAPI:
         out = {}
         missing = []
 
-        # 1) память
         for a in appids:
             cached = _price_cache.get(a)
             if cached and time.time() - cached[2] < _PRICE_TTL:
@@ -655,7 +646,6 @@ class SteamAPI:
             else:
                 missing.append(a)
 
-        # 2) диск
         still_missing = []
         for a in missing:
             disk_val = disk_cache_get(f"price_{a}", _PRICE_TTL)
@@ -666,7 +656,6 @@ class SteamAPI:
                 still_missing.append(a)
         missing = still_missing
 
-        # 3) Store API через batch — ТОЛЬКО если circuit breaker не сработал
         if not _store_breaker.is_blocked() and missing:
             for cc in REGIONS_ORDER:
                 if _store_breaker.is_blocked():
@@ -685,7 +674,6 @@ class SteamAPI:
                     if idx < len(chunks) - 1 and not _store_breaker.is_blocked():
                         time.sleep(1.0)
 
-        # 4) SteamSpy для всего, что осталось
         still_missing = [a for a in appids if a not in out]
         if still_missing:
             if _store_breaker.is_blocked():
@@ -1163,7 +1151,7 @@ async def api_unsubscribe(request: Request):
 
 
 # ============================================================
-# ПРОФИЛЬ
+# ПРОФИЛЬ (+ timecreated)
 # ============================================================
 @app.post("/api/profile")
 async def api_profile(request: Request):
@@ -1201,6 +1189,7 @@ async def api_profile(request: Request):
             "vac_count": bans.get("NumberOfVACBans", 0),
             "game_bans": bans.get("NumberOfGameBans", 0),
             "watch_vac": sub_vac, "watch_ach": sub_ach,
+            "timecreated": profile.get("timecreated", 0),
         })
     except HTTPException:
         raise
@@ -1580,7 +1569,6 @@ async def api_wishlist(request: Request):
             price = 0.0
             is_free = False
 
-            # если Store API забанен — используем SteamSpy
             if not _store_breaker.is_blocked():
                 for cc in ["ru", "kz", "us"]:
                     try:
@@ -1643,6 +1631,58 @@ async def api_wishlist(request: Request):
         raise
     except Exception as e:
         log.exception("api_wishlist")
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+
+# ============================================================
+# ЗНАЧКИ STEAM + УРОВЕНЬ
+# ============================================================
+@app.post("/api/badges")
+async def api_badges(request: Request):
+    try:
+        data = await request.json()
+        steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
+        if not steam_id:
+            raise HTTPException(status_code=400, detail="steam_id обязателен")
+
+        lvl = await asyncio.to_thread(api.get_steam_level_details, steam_id) or {}
+        level = lvl.get("player_level", 0)
+        xp = lvl.get("player_xp", 0)
+        xp_floor = lvl.get("xp_needed_current_level", 0)
+        xp_top = lvl.get("xp_needed_to_level_up", 0)
+        xp_in_level = max(0, xp - xp_floor)
+        xp_needed = max(1, xp_top - xp_floor)
+        progress = round(xp_in_level / xp_needed * 100, 1) if xp_needed else 0
+
+        badges_raw = lvl.get("badges", []) or []
+        badges = []
+        for b in badges_raw:
+            bid = int(b.get("badgeid", 0) or 0)
+            if bid <= 0:
+                continue
+            badges.append({
+                "badgeid": bid,
+                "level": int(b.get("level", 1) or 1),
+                "xp": int(b.get("xp", 0) or 0),
+                "scarcity": int(b.get("scarcity", 0) or 0),
+            })
+        badges.sort(key=lambda x: (x["xp"], x["level"]), reverse=True)
+        total_xp = sum(b["xp"] for b in badges)
+
+        return JSONResponse({
+            "level": level,
+            "xp": xp,
+            "xp_in_level": xp_in_level,
+            "xp_needed": xp_needed,
+            "progress": progress,
+            "badges_count": len(badges),
+            "total_xp": total_xp,
+            "badges": badges[:30],
+        })
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.exception("api_badges")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
