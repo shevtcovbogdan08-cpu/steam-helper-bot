@@ -1,5 +1,6 @@
 """
 Steam Mini App — бот + веб-сервер + VAC-мониторинг + цели.
+Оптимизированная версия: batch-цены, единый скан достижений, пул соединений, фикс wishlist.
 """
 
 import asyncio
@@ -13,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import requests
+from requests.adapters import HTTPAdapter
 import uvicorn
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -41,6 +43,15 @@ if not WEBAPP_URL:
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("SteamMiniApp")
+
+
+# ============================================================
+# ОПТИМИЗАЦИЯ: единая сессия с пулом соединений
+# ============================================================
+_session = requests.Session()
+_adapter = HTTPAdapter(pool_connections=50, pool_maxsize=50, max_retries=2)
+_session.mount("https://", _adapter)
+_session.mount("http://", _adapter)
 
 
 # ============================================================
@@ -152,14 +163,14 @@ def update_rates():
     if now - _rates_cache["ts"] < 3600:
         return
     try:
-        r = requests.get("https://open.er-api.com/v6/latest/USD", timeout=10)
+        r = _session.get("https://open.er-api.com/v6/latest/USD", timeout=10)
         data = r.json()
         if data.get("result") == "success":
             rub = data["rates"].get("RUB", 95.0)
             eur = data["rates"].get("EUR", 0.92)
             _rates_cache["usd_to_rub"] = rub
             _rates_cache["eur_to_rub"] = rub / eur if eur else 100.0
-        r2 = requests.get("https://open.er-api.com/v6/latest/KZT", timeout=10)
+        r2 = _session.get("https://open.er-api.com/v6/latest/KZT", timeout=10)
         data2 = r2.json()
         if data2.get("result") == "success":
             _rates_cache["kzt_to_rub"] = data2["rates"].get("RUB", 0.20)
@@ -185,10 +196,11 @@ class SteamAPI:
         if "key" not in params and "api.steampowered" in url:
             params["key"] = self.key
         last = None
+        r = None
         for attempt in range(retries):
             try:
                 h = headers or get_random_headers()
-                r = requests.get(url, params=params, timeout=timeout, headers=h)
+                r = _session.get(url, params=params, timeout=timeout, headers=h)
                 if r.status_code in (429, 503):
                     time.sleep(2 ** attempt)
                     continue
@@ -276,7 +288,7 @@ class SteamAPI:
 
     def get_global_achievement_percentages(self, appid):
         try:
-            r = requests.get(
+            r = _session.get(
                 f"{self.BASE}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/",
                 params={"gameid": appid}, timeout=15,
                 headers=get_random_headers()
@@ -300,7 +312,6 @@ class SteamAPI:
             return None
 
     def get_steam_level_details(self, steamid):
-        """Возвращает уровень Steam, XP и сколько нужно до следующего уровня."""
         url = f"{self.BASE}/IPlayerService/GetBadges/v1/"
         try:
             data = self._get(url, {"steamid": steamid})
@@ -324,7 +335,7 @@ class SteamAPI:
         for cc in REGIONS_ORDER:
             for _ in range(2):
                 try:
-                    r = requests.get(url,
+                    r = _session.get(url,
                                      params={"appids": appid, "cc": cc, "l": "russian"},
                                      timeout=12, headers=get_random_headers())
                     if r.status_code != 200:
@@ -358,7 +369,7 @@ class SteamAPI:
                     continue
 
         try:
-            r = requests.get(
+            r = _session.get(
                 f"https://steamspy.com/api.php?request=appdetails&appid={appid}",
                 timeout=10, headers=get_random_headers())
             if r.status_code == 200:
@@ -372,9 +383,85 @@ class SteamAPI:
         _price_cache[appid] = (0.0, False, time.time())
         return 0.0, False, None
 
+    # ---------------------------------------------------------
+    # ОПТИМИЗАЦИЯ: batch-цены — 100 игр за один запрос
+    # ---------------------------------------------------------
+    def get_game_prices_batch(self, appids):
+        """Возвращает {appid: (price_rub, is_free)}. Один запрос на 100 игр."""
+        appids = [a for a in appids if a]
+        if not appids:
+            return {}
+
+        out = {}
+        missing = []
+        for a in appids:
+            cached = _price_cache.get(a)
+            if cached and time.time() - cached[2] < _PRICE_TTL:
+                out[a] = (cached[0], cached[1])
+            else:
+                missing.append(a)
+
+        if not missing:
+            return out
+
+        for cc in REGIONS_ORDER:
+            still = [a for a in missing if a not in out]
+            if not still:
+                break
+            for i in range(0, len(still), 100):
+                chunk = still[i:i + 100]
+                try:
+                    r = _session.get(
+                        f"{self.STORE}/appdetails",
+                        params={
+                            "appids": ",".join(map(str, chunk)),
+                            "cc": cc, "l": "russian",
+                            "filters": "price_overview,basic",
+                        },
+                        timeout=25, headers=get_random_headers())
+                    if r.status_code != 200:
+                        continue
+                    data = r.json()
+                    for appid in chunk:
+                        if appid in out:
+                            continue
+                        item = data.get(str(appid), {})
+                        if not item.get("success"):
+                            continue
+                        info = item.get("data", {}) or {}
+                        if info.get("is_free"):
+                            out[appid] = (0.0, True)
+                            continue
+                        pi = info.get("price_overview")
+                        if not pi:
+                            out[appid] = (0.0, False)
+                            continue
+                        cur = pi.get("currency", "")
+                        val = pi.get("initial", 0) / 100.0
+                        if val <= 0:
+                            out[appid] = (0.0, False)
+                            continue
+                        if cur == "RUB":   price = val
+                        elif cur == "USD": price = val * _rates_cache["usd_to_rub"]
+                        elif cur == "KZT": price = val * _rates_cache["kzt_to_rub"]
+                        elif cur == "EUR": price = val * _rates_cache["eur_to_rub"]
+                        else:              price = 0.0
+                        if price > 0:
+                            out[appid] = (price, False)
+                except Exception as e:
+                    log.debug(f"batch price {cc}: {e}")
+
+        for a in appids:
+            out.setdefault(a, (0.0, False))
+
+        for appid, (price, is_free) in out.items():
+            _price_cache[appid] = (price, is_free, time.time())
+
+        return out
+
     def get_inventory_items(self, steamid, appid=730, contextid=2):
         try:
-            r = requests.get(
+            r = _session.get(
                 f"{self.COMMUNITY}/inventory/{steamid}/{appid}/{contextid}",
                 params={"l": "russian", "count": 500}, timeout=20,
                 headers=get_random_headers())
@@ -407,7 +494,7 @@ class SteamAPI:
 
     def get_market_price_rub(self, market_hash_name, appid=730, currency=5):
         try:
-            r = requests.get(f"{self.COMMUNITY}/market/priceoverview/",
+            r = _session.get(f"{self.COMMUNITY}/market/priceoverview/",
                              params={"appid": appid, "currency": currency,
                                       "market_hash_name": market_hash_name},
                              timeout=15, headers=get_random_headers())
@@ -452,6 +539,90 @@ def _get_font_safe(size, bold=False):
         except Exception:
             continue
     return ImageFont.load_default()
+
+
+# ============================================================
+# ОПТИМИЗАЦИЯ: единый скан достижений (общий кэш 6 часов)
+# ============================================================
+_scan_cache = {}
+_SCAN_TTL = 6 * 3600
+
+
+def scan_achievements_cached(steam_id, games, max_games=None):
+    key = f"{steam_id}_{max_games or 'all'}"
+    v = _scan_cache.get(key)
+    if v and time.time() - v[0] < _SCAN_TTL:
+        return v[1]
+
+    played = sorted(
+        [g for g in games if g.get("appid") and g.get("playtime_forever", 0) > 0],
+        key=lambda g: g.get("playtime_forever", 0), reverse=True)
+    if max_games:
+        played = played[:max_games]
+
+    result = {
+        "platinums": [], "rare": [], "total_achievements": 0,
+        "per_game": {}, "scanned_games": 0,
+    }
+
+    def process(g):
+        appid = g["appid"]
+        try:
+            achs = api.get_player_achievements(steam_id, appid)
+            if not achs:
+                return None
+            achieved_list = [a for a in achs if a.get("achieved") in (1, True, "1")]
+            achieved = len(achieved_list)
+            total = len(achs)
+            is_plat = total > 0 and achieved == total
+
+            rare_local = []
+            if 0 < achieved < total:
+                try:
+                    perc_list = api.get_global_achievement_percentages(appid)
+                    perc_map = {p.get("name", ""): p.get("percent", 100.0)
+                                for p in perc_list}
+                    for a in achieved_list:
+                        api_n = a.get("apiname", "")
+                        p = float(perc_map.get(api_n, 100.0))
+                        if p < 5.0:
+                            rare_local.append({
+                                "game": g.get("name", "—"),
+                                "name": a.get("name") or api_n,
+                                "percent": p,
+                            })
+                except Exception:
+                    pass
+
+            return {
+                "appid": appid,
+                "name": g.get("name", "—"),
+                "hours": round(g.get("playtime_forever", 0) / 60, 1),
+                "achieved": achieved, "total": total,
+                "is_platinum": is_plat, "rare": rare_local,
+                "percent": round(achieved / total * 100, 1) if total else 0.0,
+            }
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=20) as ex:
+        for r in ex.map(process, played):
+            if not r:
+                continue
+            result["scanned_games"] += 1
+            result["total_achievements"] += r["achieved"]
+            result["per_game"][str(r["appid"])] = r
+            if r["is_platinum"]:
+                result["platinums"].append({
+                    "name": r["name"], "achieved": r["achieved"],
+                    "total": r["total"], "hours": r["hours"],
+                })
+            result["rare"].extend(r["rare"])
+
+    result["platinums"].sort(key=lambda x: x["hours"], reverse=True)
+    result["rare"].sort(key=lambda x: x["percent"])
+    _scan_cache[key] = (time.time(), result)
+    return result
 
 
 # ============================================================
@@ -578,12 +749,12 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"],
 def get_chat_id(init_data: str):
     try:
         from urllib.parse import parse_qs
-        import json as _json
+        import json as _json2
         params = parse_qs(init_data)
         user_json = params.get("user", [None])[0]
         if not user_json:
             return None
-        return int(_json.loads(user_json).get("id"))
+        return int(_json2.loads(user_json).get("id"))
     except Exception:
         return None
 
@@ -608,6 +779,7 @@ async def health():
     return {"status": "ok",
             "usd_to_rub": round(_rates_cache["usd_to_rub"], 2),
             "price_cache_size": len(_price_cache),
+            "scan_cache_size": len(_scan_cache),
             "subscriptions": len(get_all_subscriptions())}
 
 
@@ -807,6 +979,9 @@ async def api_friends_top(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# ЦЕЛИ (оптимизировано — общий кэш достижений)
+# ============================================================
 @app.post("/api/goals")
 async def api_goals(request: Request):
     try:
@@ -815,6 +990,7 @@ async def api_goals(request: Request):
         games, game_count = await asyncio.to_thread(api.get_owned_games, steam_id)
         if not games:
             return JSONResponse({"goals": []})
+
         goals = []
         abandoned = [g for g in games if g.get("playtime_forever", 0) == 0]
         if abandoned:
@@ -861,31 +1037,17 @@ async def api_goals(request: Request):
                 "hint": "Играй чаще чтобы поднять уровень",
             })
 
-        games_with_appid = [g for g in games if g.get("appid")]
-        top_games = sorted(games_with_appid,
-                            key=lambda g: g.get("playtime_forever", 0),
-                            reverse=True)[:30]
-        def check_ach(g):
-            try:
-                achs = api.get_player_achievements(steam_id, g["appid"])
-                if not achs: return None
-                achieved = sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                total = len(achs)
-                if total > 0 and 0 < achieved < total:
-                    percent = achieved / total
-                    if percent >= 0.5:
-                        return {"name": g.get("name", "—"), "achieved": achieved,
-                                 "total": total, "percent": round(percent * 100, 1),
-                                 "left": total - achieved}
-            except Exception:
-                return None
-            return None
-        high_progress = []
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            for r in ex.map(check_ach, top_games):
-                if r: high_progress.append(r)
-        high_progress.sort(key=lambda x: x["percent"], reverse=True)
-        for hp in high_progress[:5]:
+        scan = await asyncio.to_thread(scan_achievements_cached, steam_id, games, 100)
+        high = []
+        for g in scan["per_game"].values():
+            if 0 < g["achieved"] < g["total"] and g["percent"] >= 50:
+                high.append({
+                    "name": g["name"], "achieved": g["achieved"],
+                    "total": g["total"], "percent": g["percent"],
+                    "left": g["total"] - g["achieved"],
+                })
+        high.sort(key=lambda x: x["percent"], reverse=True)
+        for hp in high[:5]:
             goals.append({
                 "icon": "🎯",
                 "title": f"До 100% в {hp['name'][:30]}",
@@ -899,6 +1061,9 @@ async def api_goals(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# ДОСТИЖЕНИЯ (оптимизировано — общий кэш)
+# ============================================================
 @app.post("/api/achievements")
 async def api_achievements(request: Request):
     try:
@@ -909,67 +1074,23 @@ async def api_achievements(request: Request):
             return JSONResponse({"platinums": 0, "total_achievements": 0,
                                   "scanned_games": 0, "total_games": game_count,
                                   "list": [], "rare": []})
-        games_with_appid = [g for g in games if g.get("appid")]
-        played = sorted(games_with_appid,
-                         key=lambda g: g.get("playtime_forever", 0), reverse=True)
-        plats, rare_all = [], []
-        total_achievements = 0
-        def process(g):
-            appid = g["appid"]
-            for attempt in range(3):
-                try:
-                    achs = api.get_player_achievements(steam_id, appid)
-                    if not achs: return None
-                    achieved_list = [a for a in achs if a.get("achieved") in (1, True, "1")]
-                    achieved = len(achieved_list)
-                    total_ach = len(achs)
-                    rare_local = []
-                    try:
-                        perc_list = api.get_global_achievement_percentages(appid)
-                        perc_map = {p.get("name", ""): p.get("percent", 100.0) for p in perc_list}
-                    except Exception:
-                        perc_map = {}
-                    for a in achieved_list:
-                        apiname = a.get("apiname", "")
-                        p = float(perc_map.get(apiname, 100.0))
-                        rare_local.append({"game": g.get("name", "—"),
-                                            "name": a.get("name") or apiname,
-                                            "percent": p})
-                    is_platinum = (total_ach > 0 and achieved == total_ach)
-                    return {"achieved": achieved, "total_ach": total_ach,
-                             "is_platinum": is_platinum, "game_name": g.get("name", "—"),
-                             "hours": round(g.get("playtime_forever", 0) / 60, 1),
-                             "rare": rare_local}
-                except Exception as e:
-                    err = str(e).lower()
-                    if "403" in err or "приватный" in err or "forbidden" in err: return None
-                    if attempt < 2:
-                        time.sleep(1.5)
-                        continue
-                    return None
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            for result in ex.map(process, played):
-                if not result: continue
-                total_achievements += result["achieved"]
-                if result["is_platinum"]:
-                    plats.append({"name": result["game_name"],
-                                   "achieved": result["achieved"],
-                                   "total": result["total_ach"],
-                                   "hours": result["hours"]})
-                rare_all.extend(result["rare"])
-        plats.sort(key=lambda x: x["hours"], reverse=True)
-        rare_all.sort(key=lambda x: x["percent"])
+        scan = await asyncio.to_thread(scan_achievements_cached, steam_id, games)
         return JSONResponse({
-            "platinums": len(plats),
-            "total_achievements": total_achievements,
-            "scanned_games": len(played), "total_games": game_count,
-            "list": plats[:50], "rare": rare_all[:10],
+            "platinums": len(scan["platinums"]),
+            "total_achievements": scan["total_achievements"],
+            "scanned_games": scan["scanned_games"],
+            "total_games": game_count,
+            "list": scan["platinums"][:50],
+            "rare": scan["rare"][:10],
         })
     except Exception as e:
         log.exception("api_achievements")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# ЦЕНЫ (оптимизировано — batch по 100 игр)
+# ============================================================
 @app.post("/api/prices")
 async def api_prices(request: Request):
     try:
@@ -977,33 +1098,31 @@ async def api_prices(request: Request):
         data = await request.json()
         steam_id = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         games, _ = await asyncio.to_thread(api.get_owned_games, steam_id)
-        games_with_appid = [g for g in games if g.get("appid")]
-        all_games = sorted(games_with_appid,
-                            key=lambda g: g.get("playtime_forever", 0), reverse=True)
-        if not all_games:
+        appids = [g["appid"] for g in games if g.get("appid")]
+        if not appids:
             return JSONResponse({"total_rub": 0.0, "priced": 0, "free": 0,
                                   "unavailable": 0, "checked": 0})
+
+        prices = await asyncio.to_thread(api.get_game_prices_batch, appids)
+
         total_rub = 0.0
         priced = free = unavailable = 0
-        def fetch(g):
-            try:
-                price, is_free, cc = api.get_game_price_rub(g["appid"])
-                time.sleep(0.3 + random.random() * 0.4)
-                return price, is_free, cc
-            except Exception:
-                return 0.0, False, None
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            for price, is_free, cc in ex.map(fetch, all_games):
-                if is_free: free += 1
-                elif price > 0: total_rub += price; priced += 1
-                else: unavailable += 1
+        for appid in appids:
+            price, is_free = prices.get(appid, (0.0, False))
+            if is_free:
+                free += 1
+            elif price > 0:
+                total_rub += price
+                priced += 1
+            else:
+                unavailable += 1
         hint = None
         if priced == 0 and unavailable > 0:
             hint = "Steam Store API недоступен с сервера"
         return JSONResponse({
             "total_rub": round(total_rub, 2),
             "priced": priced, "free": free,
-            "unavailable": unavailable, "checked": len(all_games),
+            "unavailable": unavailable, "checked": len(appids),
             "hint": hint,
         })
     except Exception as e:
@@ -1011,6 +1130,9 @@ async def api_prices(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# ИНВЕНТАРЬ
+# ============================================================
 @app.post("/api/inventory")
 async def api_inventory(request: Request):
     try:
@@ -1060,7 +1182,7 @@ async def api_inventory(request: Request):
 
 
 # ============================================================
-# WISHLIST (ИСПРАВЛЕНО)
+# WISHLIST (ИСПРАВЛЕНО: _req(url, ...) вместо _req("GET", url, ...))
 # ============================================================
 @app.post("/api/wishlist")
 async def api_wishlist(request: Request):
@@ -1072,7 +1194,7 @@ async def api_wishlist(request: Request):
 
         url = f"{api.BASE}/IWishlistService/GetWishlist/v1/"
         try:
-            r = api._req("GET", url, {"steamid": steam_id})
+            r = api._req(url, {"steamid": steam_id})   # ✅ ФИКС
             if r.status_code != 200:
                 return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                       "hint": "Wishlist недоступен или скрыт в настройках Steam"})
@@ -1082,7 +1204,6 @@ async def api_wishlist(request: Request):
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist недоступен"})
 
-        # ✅ Защита от неожиданного формата
         if not isinstance(json_data, dict):
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist пуст или скрыт"})
@@ -1100,7 +1221,6 @@ async def api_wishlist(request: Request):
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0,
                                   "hint": "Wishlist пуст или скрыт"})
 
-        # Сортировка по приоритету (0 = самый важный)
         def get_priority(x):
             if not isinstance(x, dict):
                 return 999
@@ -1115,7 +1235,7 @@ async def api_wishlist(request: Request):
             if not appid: return None
             name = f"App {appid}"
             try:
-                r = requests.get(f"{api.STORE}/appdetails",
+                r = _session.get(f"{api.STORE}/appdetails",
                                  params={"appids": appid, "cc": REGION, "l": "russian"},
                                  timeout=8, headers=get_random_headers())
                 if r.status_code == 200:
@@ -1156,6 +1276,9 @@ async def api_wishlist(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# CS2 / DOTA STATS
+# ============================================================
 @app.post("/api/cs2_stats")
 async def api_cs2_stats(request: Request):
     try:
@@ -1199,6 +1322,9 @@ async def api_cs2_stats(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# РЕДКОСТЬ (оптимизировано — общий кэш достижений)
+# ============================================================
 @app.post("/api/rarity")
 async def api_rarity(request: Request):
     try:
@@ -1209,20 +1335,9 @@ async def api_rarity(request: Request):
             return JSONResponse({"score": 0, "percentile": 0, "rank": "Обычный",
                                   "games": 0, "hours": 0, "achievements": 0, "platinums": 0})
         total_hours = sum(g.get("playtime_forever", 0) for g in games) / 60
-        played = sorted([g for g in games if g.get("appid")],
-                         key=lambda g: g.get("playtime_forever", 0), reverse=True)[:100]
-        total_ach = plats = 0
-        def process(g):
-            try:
-                achs = api.get_player_achievements(steam_id, g["appid"])
-                if not achs: return (0, 0)
-                achieved = sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                return (achieved, 1 if (len(achs) > 0 and achieved == len(achs)) else 0)
-            except Exception:
-                return (0, 0)
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            for ach, pl in ex.map(process, played):
-                total_ach += ach; plats += pl
+        scan = await asyncio.to_thread(scan_achievements_cached, steam_id, games, 100)
+        total_ach = scan["total_achievements"]
+        plats = len(scan["platinums"])
         score = game_count + total_hours * 0.3 + total_ach * 0.5 + plats * 20
         if score < 100: p, r = 10, "🐣 Новичок"
         elif score < 500: p, r = 40, "🎮 Обычный"
@@ -1237,6 +1352,9 @@ async def api_rarity(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# WRAPPED (оптимизировано — общий кэш достижений)
+# ============================================================
 @app.post("/api/wrapped")
 async def api_wrapped(request: Request):
     from PIL import Image, ImageDraw
@@ -1252,20 +1370,11 @@ async def api_wrapped(request: Request):
             raise HTTPException(status_code=404, detail="Библиотека пуста")
         total_hours = sum(g.get("playtime_forever", 0) for g in games) / 60
         hours_2weeks = sum(g.get("playtime_2weeks", 0) for g in games) / 60
-        top_games = sorted([g for g in games if g.get("appid")],
-                            key=lambda g: g.get("playtime_forever", 0), reverse=True)[:50]
-        platinums = total_ach = 0
-        def scan(g):
-            try:
-                achs = api.get_player_achievements(steam_id, g["appid"])
-                if not achs: return (0, 0)
-                achieved = sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                return (achieved, 1 if (len(achs) > 0 and achieved == len(achs)) else 0)
-            except Exception:
-                return (0, 0)
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            for ach, pl in ex.map(scan, top_games):
-                total_ach += ach; platinums += pl
+
+        scan = await asyncio.to_thread(scan_achievements_cached, steam_id, games, 50)
+        total_ach = scan["total_achievements"]
+        platinums = len(scan["platinums"])
+
         W, H = 900, 1300
         img = Image.new("RGB", (W, H), "#0f0f1e")
         draw = ImageDraw.Draw(img)
@@ -1317,6 +1426,9 @@ async def api_wrapped(request: Request):
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
+# ============================================================
+# СРАВНЕНИЕ
+# ============================================================
 @app.post("/api/compare_multi")
 async def api_compare_multi(request: Request):
     try:
