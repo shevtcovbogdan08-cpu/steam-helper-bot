@@ -1,6 +1,7 @@
 """
 Steam Mini App — оптимизированная версия.
 Диск-кэш, batch+individual цены, единый скан достижений, быстрый старт бота.
+Fix: wishlist с fallback по регионам ru→kz→us.
 """
 
 import asyncio
@@ -98,7 +99,6 @@ def disk_cache_set(key, data):
 
 
 async def _disk_cache_saver():
-    """Фоновая запись кэша раз в 30 сек — не блокирует запросы."""
     global _disk_dirty
     while True:
         await asyncio.sleep(30)
@@ -447,14 +447,7 @@ class SteamAPI:
         _price_cache[appid] = (0.0, False, time.time())
         return 0.0, False, None
 
-    # ---------------------------------------------------------
-    # ОПТИМИЗАЦИЯ: batch + индивидуальный fallback для цен
-    # ---------------------------------------------------------
     def get_game_prices_batch(self, appids):
-        """
-        Возвращает {appid: (price_rub, is_free, source)}.
-        Сначала batch (100 за 1 запрос), потом individual для непокрытых.
-        """
         appids = [a for a in appids if a]
         if not appids:
             return {}
@@ -462,7 +455,6 @@ class SteamAPI:
         out = {}
         missing = []
 
-        # 1) из оперативного кэша
         for a in appids:
             cached = _price_cache.get(a)
             if cached and time.time() - cached[2] < _PRICE_TTL:
@@ -470,7 +462,6 @@ class SteamAPI:
             else:
                 missing.append(a)
 
-        # 2) из диск-кэша
         still_missing = []
         for a in missing:
             disk_val = disk_cache_get(f"price_{a}", _PRICE_TTL)
@@ -481,7 +472,6 @@ class SteamAPI:
                 still_missing.append(a)
         missing = still_missing
 
-        # 3) batch — 100 игр за 1 запрос
         for cc in REGIONS_ORDER:
             still = [a for a in missing if a not in out]
             if not still:
@@ -513,13 +503,9 @@ class SteamAPI:
                         price = self._price_from_overview(info.get("price_overview"))
                         if price and price > 0:
                             out[appid] = (price, False, cc)
-                        elif info.get("price_overview") is None and info.get("is_free") is False:
-                            # не free и нет price_overview — обычно DLC/удалённая игра
-                            pass
                 except Exception as e:
                     log.debug(f"batch price {cc}: {e}")
 
-        # 4) individual fallback для тех, кто не нашёлся в batch
         still_missing = [a for a in appids if a not in out]
         if still_missing:
             log.info(f"Batch не покрыл {len(still_missing)} игр — individual fallback")
@@ -535,11 +521,9 @@ class SteamAPI:
                 for appid, price, is_free, src in ex.map(fetch_one, still_missing):
                     out[appid] = (price, is_free, src or "fallback")
 
-        # 5) всё что осталось — 0
         for a in appids:
             out.setdefault(a, (0.0, False, None))
 
-        # 6) в кэши
         for appid, (price, is_free, _) in out.items():
             _price_cache[appid] = (price, is_free, time.time())
             disk_cache_set(f"price_{appid}", (price, is_free))
@@ -635,7 +619,7 @@ def _get_font_safe(size, bold=False):
 
 
 # ============================================================
-# ЕДИНЫЙ СКАН ДОСТИЖЕНИЙ (кэш 6ч в памяти + диск)
+# ЕДИНЫЙ СКАН ДОСТИЖЕНИЙ
 # ============================================================
 _scan_cache = {}
 _SCAN_TTL = 6 * 3600
@@ -764,7 +748,6 @@ async def cmd_my_watch(message: Message):
 
 
 async def start_bot():
-    # Убираем webhook перед polling — быстрее поднимается
     try:
         await bot.delete_webhook(drop_pending_updates=True)
     except Exception:
@@ -1182,7 +1165,7 @@ async def api_achievements(request: Request):
 
 
 # ============================================================
-# ЦЕНЫ — batch + individual fallback, точная сумма
+# ЦЕНЫ
 # ============================================================
 @app.post("/api/prices")
 async def api_prices(request: Request):
@@ -1272,7 +1255,7 @@ async def api_inventory(request: Request):
 
 
 # ============================================================
-# WISHLIST (ФИКС: _req(url, ...))
+# WISHLIST (фикс: fallback ru→kz→us для названий и цен)
 # ============================================================
 @app.post("/api/wishlist")
 async def api_wishlist(request: Request):
@@ -1319,36 +1302,66 @@ async def api_wishlist(request: Request):
 
         def fetch_item_info(item):
             appid = item.get("appid")
-            if not appid: return None
+            if not appid:
+                return None
+
+            cache_key = f"wl_{appid}"
+            cached = disk_cache_get(cache_key, 24 * 3600)
+            if cached is not None:
+                return cached
+
             name = f"App {appid}"
-            try:
-                r = _session.get(f"{api.STORE}/appdetails",
-                                 params={"appids": appid, "cc": REGION, "l": "russian"},
-                                 timeout=8, headers=get_random_headers())
-                if r.status_code == 200:
+            price = 0.0
+            is_free = False
+
+            for cc in ["ru", "kz", "us"]:
+                try:
+                    r = _session.get(
+                        f"{api.STORE}/appdetails",
+                        params={"appids": appid, "cc": cc, "l": "russian"},
+                        timeout=10, headers=get_random_headers()
+                    )
+                    if r.status_code != 200:
+                        continue
                     d = r.json().get(str(appid), {})
-                    if d.get("success"):
-                        db = d.get("data", {})
-                        name = db.get("name", name)
-                        if db.get("is_free"):
-                            return {"name": name, "price": 0.0, "is_free": True}
-                        price = api._price_from_overview(db.get("price_overview"))
-                        if price:
-                            return {"name": name, "price": price, "is_free": False}
-                        return {"name": name, "price": 0.0, "is_free": False}
-            except Exception as e:
-                log.debug(f"wishlist error {appid}: {e}")
-            return {"name": name, "price": 0.0, "is_free": False}
+                    if not d.get("success"):
+                        continue
+                    db = d.get("data", {}) or {}
+                    real_name = db.get("name")
+                    if real_name:
+                        name = real_name
+                    if db.get("is_free"):
+                        is_free = True
+                        price = 0.0
+                        break
+                    pi = db.get("price_overview")
+                    if pi:
+                        p = api._price_from_overview(pi)
+                        if p and p > 0:
+                            price = p
+                            break
+                except Exception as e:
+                    log.debug(f"wishlist {appid} cc={cc}: {e}")
+                    continue
+
+            result = {"name": name, "price": round(price, 2), "is_free": is_free}
+            disk_cache_set(cache_key, result)
+            return result
 
         results = []
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=5) as ex:
             for res in ex.map(fetch_item_info, top_items):
-                if res: results.append(res)
+                if res:
+                    results.append(res)
+
         total_rub = sum(x["price"] for x in results if x["price"] > 0)
-        results.sort(key=lambda x: x["price"], reverse=True)
+        results.sort(key=lambda x: (x["price"] == 0, -x["price"]))
+
         return JSONResponse({
-            "count": len(items_raw), "shown": len(results),
-            "items": results, "total_rub": round(total_rub, 2),
+            "count": len(items_raw),
+            "shown": len(results),
+            "items": results,
+            "total_rub": round(total_rub, 2),
         })
     except HTTPException:
         raise
@@ -1546,12 +1559,11 @@ async def api_compare_multi(request: Request):
 
 
 # ============================================================
-# ЗАПУСК — бот первым, курсы в фоне
+# ЗАПУСК
 # ============================================================
 async def main():
     init_db()
     _load_disk_cache()
-    # бот стартует первым — быстрый ответ на /start
     asyncio.create_task(asyncio.to_thread(update_rates))
     config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(config)
