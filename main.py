@@ -1,6 +1,6 @@
 """
-Steam Mini App — v8.
-Фикс: приватный профиль → корректный JSON вместо 500-traceback.
+Steam Mini App — v9.
+Фикс: circuit breaker при массовых 429 от Steam Store API + автопереход на SteamSpy.
 """
 
 import asyncio
@@ -47,6 +47,50 @@ log = logging.getLogger("SteamMiniApp")
 
 
 # ============================================================
+# CIRCUIT BREAKER ДЛЯ STORE API
+# ============================================================
+class StoreCircuitBreaker:
+    """
+    Если подряд идёт N запросов с 429 — временно отключаем Store API,
+    используем SteamSpy. Автоматически восстанавливается через cooldown.
+    """
+    def __init__(self, threshold=5, cooldown=15 * 60):
+        self.threshold = threshold       # сколько 429 подряд до срабатывания
+        self.cooldown = cooldown         # сколько секунд "молчим" (по умолчанию 15 мин)
+        self.consecutive_429 = 0
+        self.blocked_until = 0
+        self._lock = threading.Lock()
+
+    def is_blocked(self):
+        with self._lock:
+            return time.time() < self.blocked_until
+
+    def record_429(self):
+        with self._lock:
+            self.consecutive_429 += 1
+            if self.consecutive_429 >= self.threshold and time.time() >= self.blocked_until:
+                self.blocked_until = time.time() + self.cooldown
+                log.warning(
+                    f"⚠️ Store API забанен (429 × {self.consecutive_429}) → "
+                    f"пауза {self.cooldown // 60} мин, работаем через SteamSpy"
+                )
+                self.consecutive_429 = 0
+
+    def record_ok(self):
+        with self._lock:
+            if self.consecutive_429 > 0:
+                self.consecutive_429 = 0
+
+    def remaining(self):
+        with self._lock:
+            r = self.blocked_until - time.time()
+            return max(0, int(r))
+
+
+_store_breaker = StoreCircuitBreaker(threshold=5, cooldown=15 * 60)
+
+
+# ============================================================
 # ИСКЛЮЧЕНИЕ ДЛЯ ПРИВАТНЫХ ПРОФИЛЕЙ
 # ============================================================
 class PrivateProfile(Exception):
@@ -56,16 +100,6 @@ class PrivateProfile(Exception):
 def _is_private_error(e):
     err = str(e).lower()
     return ("приватный" in err or "403" in err or "private" in err)
-
-
-def safe_owned_games(steam_id):
-    """get_owned_games с понятной ошибкой для приватного профиля."""
-    try:
-        return api.get_owned_games(steam_id)
-    except Exception as e:
-        if _is_private_error(e):
-            raise PrivateProfile("Библиотека скрыта настройками приватности")
-        raise
 
 
 def private_response(msg="Профиль скрыт настройками приватности Steam"):
@@ -481,10 +515,48 @@ class SteamAPI:
         if cur == "EUR":   return val * _rates_cache["eur_to_rub"]
         return None
 
+    # ---------------- STEAMSPY FALLBACK ----------------
+    def _steamspy_price(self, appid):
+        """SteamSpy не банит. Возвращает (price_rub, is_free) или None."""
+        cache_key = f"spy_{appid}"
+        cached = disk_cache_get(cache_key, _PRICE_TTL)
+        if cached is not None:
+            return cached
+        try:
+            r = _session.get(
+                f"https://steamspy.com/api.php?request=appdetails&appid={appid}",
+                timeout=10, headers=get_random_headers())
+            if r.status_code != 200:
+                return None
+            data = r.json()
+            price_cents = data.get("price", 0)
+            if price_cents and int(price_cents) > 0:
+                price_rub = (int(price_cents) / 100.0) * _rates_cache["usd_to_rub"]
+                result = (price_rub, False)
+                disk_cache_set(cache_key, result)
+                return result
+            # бесплатные игры SteamSpy отмечает price=0 и часто без внятных данных
+            if data.get("price") == 0 and data.get("owners"):
+                result = (0.0, True)
+                disk_cache_set(cache_key, result)
+                return result
+        except Exception:
+            pass
+        return None
+
     def get_game_price_rub(self, appid):
         cached = _price_cache.get(appid)
         if cached and time.time() - cached[2] < _PRICE_TTL:
             return cached[0], cached[1], "cache"
+
+        # Store API забанен? — сразу SteamSpy
+        if _store_breaker.is_blocked():
+            spy = self._steamspy_price(appid)
+            if spy is not None:
+                _price_cache[appid] = (spy[0], spy[1], time.time())
+                return spy[0], spy[1], "steamspy"
+            _price_cache[appid] = (0.0, False, time.time())
+            return 0.0, False, None
 
         url = f"{self.STORE}/appdetails"
         for cc in REGIONS_ORDER:
@@ -493,6 +565,10 @@ class SteamAPI:
                     r = _session.get(url,
                                      params={"appids": appid, "cc": cc, "l": "russian"},
                                      timeout=12, headers=get_random_headers())
+                    if r.status_code == 429:
+                        _store_breaker.record_429()
+                        time.sleep(1)
+                        break
                     if r.status_code != 200:
                         time.sleep(0.5)
                         continue
@@ -502,32 +578,27 @@ class SteamAPI:
                     info = app_data.get("data", {})
                     if info.get("is_free"):
                         _price_cache[appid] = (0.0, True, time.time())
+                        _store_breaker.record_ok()
                         return 0.0, True, cc
                     price_rub = self._price_from_overview(info.get("price_overview"))
                     if price_rub:
                         _price_cache[appid] = (price_rub, False, time.time())
+                        _store_breaker.record_ok()
                         return price_rub, False, cc
                     break
                 except Exception:
                     time.sleep(0.5)
                     continue
 
-        try:
-            r = _session.get(
-                f"https://steamspy.com/api.php?request=appdetails&appid={appid}",
-                timeout=10, headers=get_random_headers())
-            if r.status_code == 200:
-                price_cents = r.json().get("price", 0)
-                if price_cents and int(price_cents) > 0:
-                    price_rub = (int(price_cents) / 100.0) * _rates_cache["usd_to_rub"]
-                    _price_cache[appid] = (price_rub, False, time.time())
-                    return price_rub, False, "steamspy"
-        except Exception:
-            pass
+        # Store не дал — SteamSpy
+        spy = self._steamspy_price(appid)
+        if spy is not None:
+            _price_cache[appid] = (spy[0], spy[1], time.time())
+            return spy[0], spy[1], "steamspy"
         _price_cache[appid] = (0.0, False, time.time())
         return 0.0, False, None
 
-    def _fetch_prices_chunk(self, chunk, cc, max_retries=3):
+    def _fetch_prices_chunk(self, chunk, cc, max_retries=2):
         for attempt in range(max_retries):
             try:
                 r = _session.get(
@@ -540,13 +611,12 @@ class SteamAPI:
                     timeout=30, headers=get_random_headers())
 
                 if r.status_code == 429:
-                    wait = 3 + attempt * 3
-                    log.info(f"Batch 429 на cc={cc}, чанк {len(chunk)} → жду {wait}s")
-                    time.sleep(wait)
+                    _store_breaker.record_429()
+                    time.sleep(2 + attempt * 2)
                     continue
 
                 if r.status_code != 200:
-                    time.sleep(2 + attempt)
+                    time.sleep(1)
                     continue
 
                 data = r.json()
@@ -562,6 +632,7 @@ class SteamAPI:
                     price = self._price_from_overview(info.get("price_overview"))
                     if price and price > 0:
                         out[appid] = (price, False)
+                _store_breaker.record_ok()
                 return out
             except Exception as e:
                 log.debug(f"batch {cc} err: {e}")
@@ -576,6 +647,7 @@ class SteamAPI:
         out = {}
         missing = []
 
+        # 1) память
         for a in appids:
             cached = _price_cache.get(a)
             if cached and time.time() - cached[2] < _PRICE_TTL:
@@ -583,6 +655,7 @@ class SteamAPI:
             else:
                 missing.append(a)
 
+        # 2) диск
         still_missing = []
         for a in missing:
             disk_val = disk_cache_get(f"price_{a}", _PRICE_TTL)
@@ -593,32 +666,48 @@ class SteamAPI:
                 still_missing.append(a)
         missing = still_missing
 
-        for cc in REGIONS_ORDER:
-            still = [a for a in missing if a not in out]
-            if not still:
-                break
-            chunks = [still[i:i + 100] for i in range(0, len(still), 100)]
-            for idx, chunk in enumerate(chunks):
-                got = self._fetch_prices_chunk(chunk, cc)
-                for appid, (price, is_free) in got.items():
-                    out[appid] = (price, is_free, cc)
-                if idx < len(chunks) - 1:
-                    time.sleep(1.0)
+        # 3) Store API через batch — ТОЛЬКО если circuit breaker не сработал
+        if not _store_breaker.is_blocked() and missing:
+            for cc in REGIONS_ORDER:
+                if _store_breaker.is_blocked():
+                    log.info("Store API отвалился в процессе — переходим на SteamSpy")
+                    break
+                still = [a for a in missing if a not in out]
+                if not still:
+                    break
+                chunks = [still[i:i + 100] for i in range(0, len(still), 100)]
+                for idx, chunk in enumerate(chunks):
+                    if _store_breaker.is_blocked():
+                        break
+                    got = self._fetch_prices_chunk(chunk, cc)
+                    for appid, (price, is_free) in got.items():
+                        out[appid] = (price, is_free, cc)
+                    if idx < len(chunks) - 1 and not _store_breaker.is_blocked():
+                        time.sleep(1.0)
 
+        # 4) SteamSpy для всего, что осталось
         still_missing = [a for a in appids if a not in out]
         if still_missing:
-            log.info(f"Batch не покрыл {len(still_missing)} игр — individual fallback")
+            if _store_breaker.is_blocked():
+                log.info(f"SteamSpy режим: {len(still_missing)} игр через SteamSpy")
+            else:
+                log.info(f"SteamSpy fallback: {len(still_missing)} игр")
 
-            def fetch_one(appid):
+            def fetch_spy(appid):
                 try:
-                    price, is_free, src = self.get_game_price_rub(appid)
-                    return appid, price, is_free, src
+                    spy = self._steamspy_price(appid)
+                    if spy is not None:
+                        return appid, spy[0], spy[1]
                 except Exception:
-                    return appid, 0.0, False, None
+                    pass
+                return appid, 0.0, False
 
-            with ThreadPoolExecutor(max_workers=8) as ex:
-                for appid, price, is_free, src in ex.map(fetch_one, still_missing):
-                    out[appid] = (price, is_free, src or "fallback")
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                for appid, price, is_free in ex.map(fetch_spy, still_missing):
+                    out[appid] = (price, is_free, "steamspy")
+                    if price > 0 or is_free:
+                        _price_cache[appid] = (price, is_free, time.time())
+                        disk_cache_set(f"price_{appid}", (price, is_free))
 
         for a in appids:
             out.setdefault(a, (0.0, False, None))
@@ -995,6 +1084,8 @@ async def health():
             "price_cache_size": len(_price_cache),
             "scan_cache_size": len(_scan_cache),
             "disk_cache_size": len(_disk_cache),
+            "store_api_blocked": _store_breaker.is_blocked(),
+            "store_api_unblock_in": _store_breaker.remaining(),
             "subscriptions": len(get_all_subscriptions())}
 
 
@@ -1362,10 +1453,15 @@ async def api_prices(request: Request):
             else:
                 unavailable += 1
 
+        hint = None
+        if _store_breaker.is_blocked() and priced > 0:
+            hint = "Steam Store временно недоступен — цены через SteamSpy (приблизительно)"
+
         return JSONResponse({
             "total_rub": round(total_rub, 2),
             "priced": priced, "free": free,
             "unavailable": unavailable, "checked": len(appids),
+            "hint": hint,
         })
     except Exception as e:
         log.exception("api_prices")
@@ -1484,35 +1580,45 @@ async def api_wishlist(request: Request):
             price = 0.0
             is_free = False
 
-            for cc in ["ru", "kz", "us"]:
-                try:
-                    r = _session.get(
-                        f"{api.STORE}/appdetails",
-                        params={"appids": appid, "cc": cc, "l": "russian"},
-                        timeout=10, headers=get_random_headers()
-                    )
-                    if r.status_code != 200:
-                        continue
-                    d = r.json().get(str(appid), {})
-                    if not d.get("success"):
-                        continue
-                    db = d.get("data", {}) or {}
-                    real_name = db.get("name")
-                    if real_name:
-                        name = real_name
-                    if db.get("is_free"):
-                        is_free = True
-                        price = 0.0
-                        break
-                    pi = db.get("price_overview")
-                    if pi:
-                        p = api._price_from_overview(pi)
-                        if p and p > 0:
-                            price = p
+            # если Store API забанен — используем SteamSpy
+            if not _store_breaker.is_blocked():
+                for cc in ["ru", "kz", "us"]:
+                    try:
+                        r = _session.get(
+                            f"{api.STORE}/appdetails",
+                            params={"appids": appid, "cc": cc, "l": "russian"},
+                            timeout=10, headers=get_random_headers()
+                        )
+                        if r.status_code == 429:
+                            _store_breaker.record_429()
                             break
-                except Exception as e:
-                    log.debug(f"wishlist {appid} cc={cc}: {e}")
-                    continue
+                        if r.status_code != 200:
+                            continue
+                        d = r.json().get(str(appid), {})
+                        if not d.get("success"):
+                            continue
+                        db = d.get("data", {}) or {}
+                        real_name = db.get("name")
+                        if real_name:
+                            name = real_name
+                        if db.get("is_free"):
+                            is_free = True
+                            price = 0.0
+                            break
+                        pi = db.get("price_overview")
+                        if pi:
+                            p = api._price_from_overview(pi)
+                            if p and p > 0:
+                                price = p
+                                break
+                    except Exception as e:
+                        log.debug(f"wishlist {appid} cc={cc}: {e}")
+                        continue
+
+            if price == 0 and not is_free:
+                spy = api._steamspy_price(appid)
+                if spy is not None:
+                    price, is_free = spy
 
             result = {"name": name, "price": round(price, 2), "is_free": is_free}
             disk_cache_set(cache_key, result)
