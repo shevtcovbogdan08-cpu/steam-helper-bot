@@ -1,6 +1,6 @@
 """
-Steam Mini App — v6.
-Изменения: убрана Dota 2, расширена статистика CS2 (14 полей + K/D + HS%).
+Steam Mini App — v7.
+Фикс: batch-цены ретраят при 429 (rate-limit) + пауза между чанками.
 """
 
 import asyncio
@@ -497,6 +497,52 @@ class SteamAPI:
         _price_cache[appid] = (0.0, False, time.time())
         return 0.0, False, None
 
+    # =========================================================
+    # ФИКС: batch-цены с ретраями при 429 + пауза между чанками
+    # =========================================================
+    def _fetch_prices_chunk(self, chunk, cc, max_retries=3):
+        """Один чанк с ретраями. Возвращает dict {appid: (price, is_free)} или {}."""
+        for attempt in range(max_retries):
+            try:
+                r = _session.get(
+                    f"{self.STORE}/appdetails",
+                    params={
+                        "appids": ",".join(map(str, chunk)),
+                        "cc": cc, "l": "russian",
+                        "filters": "price_overview,basic",
+                    },
+                    timeout=30, headers=get_random_headers())
+
+                if r.status_code == 429:
+                    wait = 3 + attempt * 3
+                    log.info(f"Batch 429 на cc={cc}, чанк {len(chunk)} → жду {wait}s")
+                    time.sleep(wait)
+                    continue
+
+                if r.status_code != 200:
+                    log.debug(f"Batch {cc} status={r.status_code}")
+                    time.sleep(2 + attempt)
+                    continue
+
+                data = r.json()
+                out = {}
+                for appid in chunk:
+                    item = data.get(str(appid), {})
+                    if not item.get("success"):
+                        continue
+                    info = item.get("data", {}) or {}
+                    if info.get("is_free"):
+                        out[appid] = (0.0, True)
+                        continue
+                    price = self._price_from_overview(info.get("price_overview"))
+                    if price and price > 0:
+                        out[appid] = (price, False)
+                return out
+            except Exception as e:
+                log.debug(f"batch {cc} err: {e}")
+                time.sleep(2 + attempt)
+        return {}
+
     def get_game_prices_batch(self, appids):
         appids = [a for a in appids if a]
         if not appids:
@@ -522,40 +568,21 @@ class SteamAPI:
                 still_missing.append(a)
         missing = still_missing
 
+        # Batch по регионам — теперь с ретраями и паузами
         for cc in REGIONS_ORDER:
             still = [a for a in missing if a not in out]
             if not still:
                 break
-            for i in range(0, len(still), 100):
-                chunk = still[i:i + 100]
-                try:
-                    r = _session.get(
-                        f"{self.STORE}/appdetails",
-                        params={
-                            "appids": ",".join(map(str, chunk)),
-                            "cc": cc, "l": "russian",
-                            "filters": "price_overview,basic",
-                        },
-                        timeout=25, headers=get_random_headers())
-                    if r.status_code != 200:
-                        continue
-                    data = r.json()
-                    for appid in chunk:
-                        if appid in out:
-                            continue
-                        item = data.get(str(appid), {})
-                        if not item.get("success"):
-                            continue
-                        info = item.get("data", {}) or {}
-                        if info.get("is_free"):
-                            out[appid] = (0.0, True, cc)
-                            continue
-                        price = self._price_from_overview(info.get("price_overview"))
-                        if price and price > 0:
-                            out[appid] = (price, False, cc)
-                except Exception as e:
-                    log.debug(f"batch price {cc}: {e}")
+            chunks = [still[i:i + 100] for i in range(0, len(still), 100)]
+            for idx, chunk in enumerate(chunks):
+                got = self._fetch_prices_chunk(chunk, cc)
+                for appid, (price, is_free) in got.items():
+                    out[appid] = (price, is_free, cc)
+                # пауза между чанками, чтобы не ловить 429
+                if idx < len(chunks) - 1:
+                    time.sleep(1.0)
 
+        # Fallback — поштучно для оставшихся
         still_missing = [a for a in appids if a not in out]
         if still_missing:
             log.info(f"Batch не покрыл {len(still_missing)} игр — individual fallback")
@@ -1464,7 +1491,7 @@ async def api_wishlist(request: Request):
 
 
 # ============================================================
-# CS2 STATS (Dota 2 убрана, +8 полей, K/D, HS%)
+# CS2 STATS
 # ============================================================
 @app.post("/api/cs2_stats")
 async def api_cs2_stats(request: Request):
@@ -1498,7 +1525,6 @@ async def api_cs2_stats(request: Request):
         fields = [{"label": lbl, "value": stats_map[k]}
                   for k, lbl in fields_map if k in stats_map]
 
-        # K/D
         k = stats_map.get("total_kills", 0)
         d = stats_map.get("total_deaths", 1) or 1
         hs = stats_map.get("total_headshot_kills", 0)
@@ -1507,18 +1533,15 @@ async def api_cs2_stats(request: Request):
         if k:
             fields.append({"label": "🎯 HS %", "value": f"{round(hs / k * 100, 1)}%"})
 
-        # точность стрельбы
         sf = stats_map.get("total_shots_fired", 0)
         sh = stats_map.get("total_shots_hit", 0)
         if sf and sh:
             fields.append({"label": "🎯 Точность", "value": f"{round(sh / sf * 100, 1)}%"})
 
-        # winrate
-        if k or stats_map.get("total_matches_played"):
-            matches = stats_map.get("total_matches_played", 0)
-            wins = stats_map.get("total_wins", 0)
-            if matches:
-                fields.append({"label": "🏅 Winrate", "value": f"{round(wins / matches * 100, 1)}%"})
+        matches = stats_map.get("total_matches_played", 0)
+        wins = stats_map.get("total_wins", 0)
+        if matches:
+            fields.append({"label": "🏅 Winrate", "value": f"{round(wins / matches * 100, 1)}%"})
 
         result = [{"name": "CS2", "fields": fields}]
         return JSONResponse({"games": result})
