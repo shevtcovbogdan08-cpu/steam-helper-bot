@@ -1,7 +1,7 @@
 """Steam Mini App."""
 import asyncio, os, time, random, sqlite3, logging, threading, json as _json, csv, io
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -11,7 +11,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from aiogram import Bot, Dispatcher
 from aiogram.filters import CommandStart, Command
-from aiogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import (
+    Message, InlineKeyboardButton, InlineKeyboardMarkup,
+    WebAppInfo, MenuButtonWebApp,
+)
 from aiogram.client.default import DefaultBotProperties
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
@@ -29,16 +32,22 @@ MAX_GAMES_PER_PROFILE = 2000
 MAX_STEAMSPY_PER_BATCH = 500
 MAX_ACH_SCAN = 1500
 
-if not BOT_TOKEN: raise ValueError("BOT_TOKEN missing")
-if not STEAM_API_KEY: raise ValueError("STEAM_API_KEY missing")
-if not WEBAPP_URL: raise ValueError("WEBAPP_URL missing")
+if not BOT_TOKEN:
+    raise ValueError("BOT_TOKEN missing")
+if not STEAM_API_KEY:
+    raise ValueError("STEAM_API_KEY missing")
+if not WEBAPP_URL:
+    raise ValueError("WEBAPP_URL missing")
+if not WEBAPP_URL.startswith("https://"):
+    raise ValueError("WEBAPP_URL must start with https:// (Telegram requirement)")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("SteamMiniApp")
 
 
 def _limit_games(games, sid=""):
-    if not games: return games
+    if not games:
+        return games
     if len(games) > MAX_GAMES_PER_PROFILE:
         log.warning(f"⚠️ {sid}: {len(games)} игр — обрезаю")
         return sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:MAX_GAMES_PER_PROFILE]
@@ -47,11 +56,16 @@ def _limit_games(games, sid=""):
 
 class StoreCircuitBreaker:
     def __init__(self, threshold=5, cooldown=15 * 60):
-        self.threshold = threshold; self.cooldown = cooldown
-        self.consecutive_429 = 0; self.blocked_until = 0
+        self.threshold = threshold
+        self.cooldown = cooldown
+        self.consecutive_429 = 0
+        self.blocked_until = 0
         self._lock = threading.Lock()
+
     def is_blocked(self):
-        with self._lock: return time.time() < self.blocked_until
+        with self._lock:
+            return time.time() < self.blocked_until
+
     def record_429(self):
         with self._lock:
             self.consecutive_429 += 1
@@ -59,9 +73,12 @@ class StoreCircuitBreaker:
                 self.blocked_until = time.time() + self.cooldown
                 log.warning(f"⚠️ Store API → SteamSpy на {self.cooldown // 60} мин")
                 self.consecutive_429 = 0
+
     def record_ok(self):
         with self._lock:
-            if self.consecutive_429 > 0: self.consecutive_429 = 0
+            if self.consecutive_429 > 0:
+                self.consecutive_429 = 0
+
 
 _store_breaker = StoreCircuitBreaker(5, 15 * 60)
 
@@ -70,63 +87,82 @@ def _is_private_error(e):
     err = str(e).lower()
     return ("приватный" in err or "403" in err or "private" in err)
 
+
 def private_response(msg="Профиль скрыт настройками приватности Steam"):
     return JSONResponse({"error": msg, "private": True}, status_code=403)
 
 
 _session = requests.Session()
 _adapter = HTTPAdapter(pool_connections=64, pool_maxsize=64, max_retries=2)
-_session.mount("https://", _adapter); _session.mount("http://", _adapter)
+_session.mount("https://", _adapter)
+_session.mount("http://", _adapter)
 
 _DISK_CACHE_FILE = "steam_cache.json"
-_disk_cache = {}; _disk_lock = threading.Lock()
-_disk_loaded = False; _disk_dirty = False
+_disk_cache = {}
+_disk_lock = threading.Lock()
+_disk_loaded = False
+_disk_dirty = False
+
 
 def _load_disk_cache():
     global _disk_cache, _disk_loaded
-    if _disk_loaded: return
+    if _disk_loaded:
+        return
     with _disk_lock:
-        if _disk_loaded: return
+        if _disk_loaded:
+            return
         try:
             if os.path.exists(_DISK_CACHE_FILE):
                 with open(_DISK_CACHE_FILE, "r", encoding="utf-8") as f:
                     _disk_cache = _json.load(f)
-        except Exception: _disk_cache = {}
+        except Exception:
+            _disk_cache = {}
         _disk_loaded = True
+
 
 def disk_cache_get(key, ttl):
     _load_disk_cache()
     v = _disk_cache.get(key)
-    if not v: return None
-    if time.time() - v.get("ts", 0) > ttl: return None
+    if not v:
+        return None
+    if time.time() - v.get("ts", 0) > ttl:
+        return None
     return v.get("data")
+
 
 def disk_cache_set(key, data):
     global _disk_dirty
     _load_disk_cache()
     with _disk_lock:
-        _disk_cache[key] = {"ts": time.time(), "data": data}; _disk_dirty = True
+        _disk_cache[key] = {"ts": time.time(), "data": data}
+        _disk_dirty = True
+
 
 async def _disk_cache_saver():
     global _disk_dirty
     while True:
         await asyncio.sleep(30)
-        if not _disk_dirty: continue
+        if not _disk_dirty:
+            continue
         try:
             with _disk_lock:
-                snapshot = dict(_disk_cache); _disk_dirty = False
+                snapshot = dict(_disk_cache)
+                _disk_dirty = False
             tmp = _DISK_CACHE_FILE + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 _json.dump(snapshot, f, ensure_ascii=False)
             os.replace(tmp, _DISK_CACHE_FILE)
-        except Exception: pass
+        except Exception:
+            pass
 
 
 _db_lock = threading.Lock()
 
+
 def init_db():
     with _db_lock:
-        conn = sqlite3.connect(DB_FILE); cur = conn.cursor()
+        conn = sqlite3.connect(DB_FILE)
+        cur = conn.cursor()
         cur.execute("""CREATE TABLE IF NOT EXISTS subscriptions (
             id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, steam_id TEXT NOT NULL,
             nickname TEXT DEFAULT '', watch_vac INTEGER DEFAULT 0, watch_ach INTEGER DEFAULT 0,
@@ -152,15 +188,21 @@ def init_db():
         cur.execute("""CREATE TABLE IF NOT EXISTS user_settings (
             chat_id INTEGER PRIMARY KEY, digest INTEGER DEFAULT 0, created_at INTEGER)""")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_sid ON subscriptions(steam_id)")
-        conn.commit(); conn.close()
+        conn.commit()
+        conn.close()
         log.info("БД готова")
+
 
 def db_query(sql, params=(), fetch=False):
     with _db_lock:
-        conn = sqlite3.connect(DB_FILE); conn.row_factory = sqlite3.Row
-        cur = conn.cursor(); cur.execute(sql, params)
+        conn = sqlite3.connect(DB_FILE)
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute(sql, params)
         result = [dict(r) for r in cur.fetchall()] if fetch else cur.lastrowid
-        conn.commit(); conn.close(); return result
+        conn.commit()
+        conn.close()
+        return result
 
 
 USER_AGENTS = [
@@ -168,25 +210,33 @@ USER_AGENTS = [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
 ]
+
+
 def get_random_headers():
-    return {"User-Agent": random.choice(USER_AGENTS),
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
-            "Referer": "https://store.steampowered.com/",
-            "Origin": "https://store.steampowered.com"}
+    return {
+        "User-Agent": random.choice(USER_AGENTS),
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
+        "Referer": "https://store.steampowered.com/",
+        "Origin": "https://store.steampowered.com",
+    }
 
 
-_price_cache = {}; _PRICE_TTL = 86400
+_price_cache = {}
+_PRICE_TTL = 86400
 _rates_cache = {"ts": 0, "usd_to_rub": 95.0, "kzt_to_rub": 0.20, "eur_to_rub": 100.0}
+
 
 def update_rates():
     now = time.time()
-    if now - _rates_cache["ts"] < 3600: return
+    if now - _rates_cache["ts"] < 3600:
+        return
     try:
         r = _session.get("https://open.er-api.com/v6/latest/USD", timeout=10)
         data = r.json()
         if data.get("result") == "success":
-            rub = data["rates"].get("RUB", 95.0); eur = data["rates"].get("EUR", 0.92)
+            rub = data["rates"].get("RUB", 95.0)
+            eur = data["rates"].get("EUR", 0.92)
             _rates_cache["usd_to_rub"] = rub
             _rates_cache["eur_to_rub"] = rub / eur if eur else 100.0
         r2 = _session.get("https://open.er-api.com/v6/latest/KZT", timeout=10)
@@ -194,7 +244,8 @@ def update_rates():
         if d2.get("result") == "success":
             _rates_cache["kzt_to_rub"] = d2["rates"].get("RUB", 0.20)
         _rates_cache["ts"] = now
-    except Exception: _rates_cache["ts"] = now
+    except Exception:
+        _rates_cache["ts"] = now
 
 
 class SteamAPI:
@@ -202,39 +253,51 @@ class SteamAPI:
     STORE = "https://store.steampowered.com/api"
     COMMUNITY = "https://steamcommunity.com"
 
-    def __init__(self, key): self.key = key
+    def __init__(self, key):
+        self.key = key
 
     def _req(self, url, params=None, retries=3, timeout=15, headers=None):
         params = dict(params or {})
-        if "key" not in params and "api.steampowered" in url: params["key"] = self.key
-        last = None; r = None
+        if "key" not in params and "api.steampowered" in url:
+            params["key"] = self.key
+        last = None
+        r = None
         for attempt in range(retries):
             try:
                 h = headers or get_random_headers()
                 r = _session.get(url, params=params, timeout=timeout, headers=h)
-                if r.status_code in (429, 503): time.sleep(2 ** attempt); continue
+                if r.status_code in (429, 503):
+                    time.sleep(2 ** attempt)
+                    continue
                 return r
             except requests.exceptions.RequestException as e:
-                last = e; time.sleep(1 + attempt)
-        if last: raise last
+                last = e
+                time.sleep(1 + attempt)
+        if last:
+            raise last
         return r
 
     def _get(self, url, params=None):
         r = self._req(url, params)
-        if r.status_code == 401: raise Exception("Неверный API-ключ")
-        if r.status_code == 403: raise Exception("Профиль приватный")
-        r.raise_for_status(); return r.json()
+        if r.status_code == 401:
+            raise Exception("Неверный API-ключ")
+        if r.status_code == 403:
+            raise Exception("Профиль приватный")
+        r.raise_for_status()
+        return r.json()
 
     def resolve_vanity(self, v):
         d = self._get(f"{self.BASE}/ISteamUser/ResolveVanityURL/v1/", {"vanityurl": v})
         r = d.get("response", {})
-        if r.get("success") != 1: raise Exception("Не найден")
+        if r.get("success") != 1:
+            raise Exception("Не найден")
         return r["steamid"]
 
     def get_player_summary(self, sid):
         d = self._get(f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/", {"steamids": sid})
         p = d.get("response", {}).get("players", [])
-        if not p: raise Exception("Не найден")
+        if not p:
+            raise Exception("Не найден")
         return p[0]
 
     def get_player_bans(self, sid):
@@ -264,7 +327,8 @@ class SteamAPI:
             return [], "Не удалось загрузить"
 
     def get_friend_summaries(self, ids):
-        if not ids: return []
+        if not ids:
+            return []
         res = []
         for i in range(0, len(ids), 100):
             chunk = ids[i:i + 100]
@@ -277,7 +341,8 @@ class SteamAPI:
                     try:
                         d = self._get(f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/", {"steamids": sid})
                         res.extend(d.get("response", {}).get("players", []))
-                    except Exception: continue
+                    except Exception:
+                        continue
                     time.sleep(0.05)
         return res
 
@@ -287,10 +352,13 @@ class SteamAPI:
                 d = self._get(f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/",
                               {"steamid": sid, "appid": appid, "l": "russian"})
                 ps = d.get("playerstats", {})
-                if ps.get("success") is False: return []
+                if ps.get("success") is False:
+                    return []
                 return ps.get("achievements", [])
             except Exception:
-                if attempt < retries - 1: time.sleep(0.5 + attempt); continue
+                if attempt < retries - 1:
+                    time.sleep(0.5 + attempt)
+                    continue
                 return []
 
     def get_global_ach_pct(self, appid):
@@ -299,83 +367,125 @@ class SteamAPI:
                              params={"gameid": appid}, timeout=15, headers=get_random_headers())
             r.raise_for_status()
             return r.json().get("achievementpercentages", {}).get("achievements", [])
-        except Exception: return []
+        except Exception:
+            return []
 
     def get_user_stats(self, sid, appid):
         try:
             r = self._req(f"{self.BASE}/ISteamUserStats/GetUserStatsForGame/v2/",
                           {"steamid": sid, "appid": appid})
-            if r.status_code != 200: return None
+            if r.status_code != 200:
+                return None
             ps = r.json().get("playerstats", {})
-            if not ps.get("stats"): return None
+            if not ps.get("stats"):
+                return None
             return {s.get("name"): s.get("value") for s in ps["stats"]}
-        except Exception: return None
+        except Exception:
+            return None
 
     def get_badges(self, sid):
         try:
             d = self._get(f"{self.BASE}/IPlayerService/GetBadges/v1/", {"steamid": sid})
             r = d.get("response", {})
-            return {"player_level": r.get("player_level", 0), "player_xp": r.get("player_xp", 0),
-                    "xp_needed_to_level_up": r.get("player_xp_needed_to_level_up", 0),
-                    "xp_needed_current_level": r.get("player_xp_needed_current_level", 0),
-                    "badges": r.get("badges", []) or []}
-        except Exception: return None
+            return {
+                "player_level": r.get("player_level", 0),
+                "player_xp": r.get("player_xp", 0),
+                "xp_needed_to_level_up": r.get("player_xp_needed_to_level_up", 0),
+                "xp_needed_current_level": r.get("player_xp_needed_current_level", 0),
+                "badges": r.get("badges", []) or [],
+            }
+        except Exception:
+            return None
 
     def _price_from(self, pi):
-        if not pi: return None
-        cur = pi.get("currency", ""); val = pi.get("initial", 0) / 100.0
-        if val <= 0: return None
-        if cur == "RUB": return val
-        if cur == "USD": return val * _rates_cache["usd_to_rub"]
-        if cur == "KZT": return val * _rates_cache["kzt_to_rub"]
-        if cur == "EUR": return val * _rates_cache["eur_to_rub"]
+        if not pi:
+            return None
+        cur = pi.get("currency", "")
+        val = pi.get("initial", 0) / 100.0
+        if val <= 0:
+            return None
+        if cur == "RUB":
+            return val
+        if cur == "USD":
+            return val * _rates_cache["usd_to_rub"]
+        if cur == "KZT":
+            return val * _rates_cache["kzt_to_rub"]
+        if cur == "EUR":
+            return val * _rates_cache["eur_to_rub"]
         return None
 
     def _steamspy_price(self, appid):
         ck = f"spy_{appid}"
         cached = disk_cache_get(ck, _PRICE_TTL)
-        if cached is not None: return cached
+        if cached is not None:
+            return cached
         try:
             r = _session.get(f"https://steamspy.com/api.php?request=appdetails&appid={appid}",
                              timeout=20, headers=get_random_headers())
-            if r.status_code != 200: return None
-            d = r.json(); pc = d.get("price", 0)
+            if r.status_code != 200:
+                return None
+            d = r.json()
+            pc = d.get("price", 0)
             if pc and int(pc) > 0:
                 pr = (int(pc) / 100.0) * _rates_cache["usd_to_rub"]
-                res = (pr, False); disk_cache_set(ck, res); return res
+                res = (pr, False)
+                disk_cache_set(ck, res)
+                return res
             if d.get("price") == 0 and d.get("owners"):
-                res = (0.0, True); disk_cache_set(ck, res); return res
-        except Exception: pass
+                res = (0.0, True)
+                disk_cache_set(ck, res)
+                return res
+        except Exception:
+            pass
         return None
 
     def get_game_price_rub(self, appid):
         cached = _price_cache.get(appid)
-        if cached and time.time() - cached[2] < _PRICE_TTL: return cached[0], cached[1]
+        if cached and time.time() - cached[2] < _PRICE_TTL:
+            return cached[0], cached[1]
         if _store_breaker.is_blocked():
             spy = self._steamspy_price(appid)
-            if spy: _price_cache[appid] = (spy[0], spy[1], time.time()); return spy[0], spy[1]
-            _price_cache[appid] = (0.0, False, time.time()); return 0.0, False
+            if spy:
+                _price_cache[appid] = (spy[0], spy[1], time.time())
+                return spy[0], spy[1]
+            _price_cache[appid] = (0.0, False, time.time())
+            return 0.0, False
         url = f"{self.STORE}/appdetails"
         for cc in REGIONS_ORDER:
             for _ in range(2):
                 try:
                     r = _session.get(url, params={"appids": appid, "cc": cc, "l": "russian"},
                                      timeout=12, headers=get_random_headers())
-                    if r.status_code == 429: _store_breaker.record_429(); time.sleep(1); break
-                    if r.status_code != 200: time.sleep(0.5); continue
+                    if r.status_code == 429:
+                        _store_breaker.record_429()
+                        time.sleep(1)
+                        break
+                    if r.status_code != 200:
+                        time.sleep(0.5)
+                        continue
                     ad = r.json().get(str(appid), {})
-                    if not ad.get("success"): break
+                    if not ad.get("success"):
+                        break
                     info = ad.get("data", {})
                     if info.get("is_free"):
-                        _price_cache[appid] = (0.0, True, time.time()); _store_breaker.record_ok()
+                        _price_cache[appid] = (0.0, True, time.time())
+                        _store_breaker.record_ok()
                         return 0.0, True
                     pr = self._price_from(info.get("price_overview"))
-                    if pr: _price_cache[appid] = (pr, False, time.time()); _store_breaker.record_ok(); return pr, False
+                    if pr:
+                        _price_cache[appid] = (pr, False, time.time())
+                        _store_breaker.record_ok()
+                        return pr, False
                     break
-                except Exception: time.sleep(0.5); continue
+                except Exception:
+                    time.sleep(0.5)
+                    continue
         spy = self._steamspy_price(appid)
-        if spy: _price_cache[appid] = (spy[0], spy[1], time.time()); return spy[0], spy[1]
-        _price_cache[appid] = (0.0, False, time.time()); return 0.0, False
+        if spy:
+            _price_cache[appid] = (spy[0], spy[1], time.time())
+            return spy[0], spy[1]
+        _price_cache[appid] = (0.0, False, time.time())
+        return 0.0, False
 
     def _fetch_prices_chunk(self, chunk, cc, retries=2):
         for attempt in range(retries):
@@ -384,63 +494,92 @@ class SteamAPI:
                                  params={"appids": ",".join(map(str, chunk)), "cc": cc,
                                          "l": "russian", "filters": "price_overview,basic"},
                                  timeout=30, headers=get_random_headers())
-                if r.status_code == 429: _store_breaker.record_429(); time.sleep(2 + attempt * 2); continue
-                if r.status_code != 200: time.sleep(1); continue
-                data = r.json(); out = {}
+                if r.status_code == 429:
+                    _store_breaker.record_429()
+                    time.sleep(2 + attempt * 2)
+                    continue
+                if r.status_code != 200:
+                    time.sleep(1)
+                    continue
+                data = r.json()
+                out = {}
                 for appid in chunk:
                     item = data.get(str(appid), {})
-                    if not item.get("success"): continue
+                    if not item.get("success"):
+                        continue
                     info = item.get("data", {}) or {}
-                    if info.get("is_free"): out[appid] = (0.0, True); continue
+                    if info.get("is_free"):
+                        out[appid] = (0.0, True)
+                        continue
                     pr = self._price_from(info.get("price_overview"))
-                    if pr and pr > 0: out[appid] = (pr, False)
-                _store_breaker.record_ok(); return out
-            except Exception: time.sleep(2 + attempt)
+                    if pr and pr > 0:
+                        out[appid] = (pr, False)
+                _store_breaker.record_ok()
+                return out
+            except Exception:
+                time.sleep(2 + attempt)
         return {}
 
     def get_game_prices_batch(self, appids):
         appids = [a for a in appids if a]
-        if not appids: return {}
-        out = {}; missing = []
+        if not appids:
+            return {}
+        out = {}
+        missing = []
         for a in appids:
             cached = _price_cache.get(a)
-            if cached and time.time() - cached[2] < _PRICE_TTL: out[a] = (cached[0], cached[1], "cache")
-            else: missing.append(a)
+            if cached and time.time() - cached[2] < _PRICE_TTL:
+                out[a] = (cached[0], cached[1], "cache")
+            else:
+                missing.append(a)
         still = []
         for a in missing:
             dv = disk_cache_get(f"price_{a}", _PRICE_TTL)
-            if dv is not None: out[a] = (dv[0], dv[1], "disk"); _price_cache[a] = (dv[0], dv[1], time.time())
-            else: still.append(a)
+            if dv is not None:
+                out[a] = (dv[0], dv[1], "disk")
+                _price_cache[a] = (dv[0], dv[1], time.time())
+            else:
+                still.append(a)
         missing = still
         if not _store_breaker.is_blocked() and missing:
             for cc in REGIONS_ORDER:
-                if _store_breaker.is_blocked(): break
+                if _store_breaker.is_blocked():
+                    break
                 still = [a for a in missing if a not in out]
-                if not still: break
+                if not still:
+                    break
                 chunks = [still[i:i + 100] for i in range(0, len(still), 100)]
                 for idx, chunk in enumerate(chunks):
-                    if _store_breaker.is_blocked(): break
+                    if _store_breaker.is_blocked():
+                        break
                     got = self._fetch_prices_chunk(chunk, cc)
-                    for appid, (price, is_free) in got.items(): out[appid] = (price, is_free, cc)
-                    if idx < len(chunks) - 1 and not _store_breaker.is_blocked(): time.sleep(1.0)
+                    for appid, (price, is_free) in got.items():
+                        out[appid] = (price, is_free, cc)
+                    if idx < len(chunks) - 1 and not _store_breaker.is_blocked():
+                        time.sleep(1.0)
         still = [a for a in appids if a not in out]
         if len(still) > MAX_STEAMSPY_PER_BATCH:
             log.warning(f"SteamSpy лимит: {len(still)} → {MAX_STEAMSPY_PER_BATCH}")
             still = still[:MAX_STEAMSPY_PER_BATCH]
         if still:
             log.info(f"SteamSpy fallback: {len(still)} игр")
+
             def fetch_spy(appid):
                 try:
                     spy = self._steamspy_price(appid)
-                    if spy: return appid, spy[0], spy[1]
-                except Exception: pass
+                    if spy:
+                        return appid, spy[0], spy[1]
+                except Exception:
+                    pass
                 return appid, 0.0, False
+
             with ThreadPoolExecutor(max_workers=3) as ex:
                 for appid, price, is_free in ex.map(fetch_spy, still):
                     out[appid] = (price, is_free, "steamspy")
                     _price_cache[appid] = (price, is_free, time.time())
                     disk_cache_set(f"price_{appid}", (price, is_free))
-        for a in appids: out.setdefault(a, (0.0, False, None))
+        for a in appids:
+            out.setdefault(a, (0.0, False, None))
         for appid, (price, is_free, _) in out.items():
             _price_cache[appid] = (price, is_free, time.time())
             disk_cache_set(f"price_{appid}", (price, is_free))
@@ -449,16 +588,24 @@ class SteamAPI:
     def get_inventory(self, sid, appid=730, contextid=2):
         ck = f"inv_{sid}_{appid}_{contextid}"
         cached = disk_cache_get(ck, 30 * 60)
-        if cached is not None: return cached
+        if cached is not None:
+            return cached
         for attempt in range(3):
             try:
                 r = _session.get(f"{self.COMMUNITY}/inventory/{sid}/{appid}/{contextid}",
                                  params={"l": "russian", "count": 500}, timeout=20,
                                  headers=get_random_headers())
-                if r.status_code == 429: time.sleep(2 + attempt * 2); continue
-                if r.status_code != 200: return []
-                data = r.json(); assets = data.get("assets", []); descs = data.get("descriptions", [])
-                if not assets or not descs: disk_cache_set(ck, []); return []
+                if r.status_code == 429:
+                    time.sleep(2 + attempt * 2)
+                    continue
+                if r.status_code != 200:
+                    return []
+                data = r.json()
+                assets = data.get("assets", [])
+                descs = data.get("descriptions", [])
+                if not assets or not descs:
+                    disk_cache_set(ck, [])
+                    return []
                 dm = {}
                 for d in descs:
                     k = f"{d.get('classid')}_{d.get('instanceid')}"
@@ -471,91 +618,124 @@ class SteamAPI:
                     items.append({"name": info.get("name", "Unknown"),
                                   "icon": info.get("icon", ""),
                                   "amount": int(a.get("amount", 1))})
-                disk_cache_set(ck, items); return items
-            except Exception: time.sleep(1 + attempt)
+                disk_cache_set(ck, items)
+                return items
+            except Exception:
+                time.sleep(1 + attempt)
         return []
 
     def get_market_price(self, mhn, appid=730, currency=5):
         k = f"mkt_{appid}_{mhn}"
         c = disk_cache_get(k, 6 * 3600)
-        if c is not None: return c
+        if c is not None:
+            return c
         try:
             r = _session.get(f"{self.COMMUNITY}/market/priceoverview/",
                              params={"appid": appid, "currency": currency, "market_hash_name": mhn},
                              timeout=15, headers=get_random_headers())
-            if r.status_code != 200: return 0.0
+            if r.status_code != 200:
+                return 0.0
             d = r.json()
-            if not d.get("success"): return 0.0
+            if not d.get("success"):
+                return 0.0
             ps = d.get("lowest_price") or d.get("median_price")
-            if not ps: return 0.0
+            if not ps:
+                return 0.0
             cl = ps.replace(" ", "").replace("₽", "").replace(",", ".").replace("p.", "").replace("руб.", "")
             try:
-                val = float(cl); disk_cache_set(k, val); return val
-            except ValueError: return 0.0
-        except Exception: return 0.0
+                val = float(cl)
+                disk_cache_set(k, val)
+                return val
+            except ValueError:
+                return 0.0
+        except Exception:
+            return 0.0
 
     def get_genres(self, appids):
         genres = {}
         for appid in appids[:100]:
             ck = f"tags_{appid}"
             cached = disk_cache_get(ck, 7 * 24 * 3600)
-            if cached is not None: genres[appid] = cached; continue
+            if cached is not None:
+                genres[appid] = cached
+                continue
             try:
                 r = _session.get(f"{self.STORE}/appdetails",
                                  params={"appids": appid, "l": "russian"},
                                  timeout=10, headers=get_random_headers())
-                if r.status_code != 200: continue
+                if r.status_code != 200:
+                    continue
                 d = r.json().get(str(appid), {})
-                if not d.get("success"): continue
+                if not d.get("success"):
+                    continue
                 cats = d.get("data", {}).get("genres", [])
                 names = [c.get("description", "") for c in cats if c.get("description")]
-                genres[appid] = names; disk_cache_set(ck, names)
-            except Exception: continue
+                genres[appid] = names
+                disk_cache_set(ck, names)
+            except Exception:
+                continue
         return genres
+
 
 api = SteamAPI(STEAM_API_KEY)
 
 
 def resolve_id(text: str) -> str:
     text = (text or "").strip().rstrip("/")
-    if not text: return text
+    if not text:
+        return text
     if "steamcommunity.com" in text:
         if "/id/" in text:
             v = text.split("/id/")[-1].strip("/").split("/")[0]
-            try: return api.resolve_vanity(v)
-            except Exception: return v
+            try:
+                return api.resolve_vanity(v)
+            except Exception:
+                return v
         if "/profiles/" in text:
             return text.split("/profiles/")[-1].strip("/").split("/")[0]
-    if text.isdigit() and len(text) == 17: return text
-    try: return api.resolve_vanity(text)
-    except Exception: return text
+    if text.isdigit() and len(text) == 17:
+        return text
+    try:
+        return api.resolve_vanity(text)
+    except Exception:
+        return text
 
 
-_scan_cache = {}; _SCAN_TTL = 6 * 3600
+_scan_cache = {}
+_SCAN_TTL = 6 * 3600
+
 
 def scan_achievements_cached(steam_id, games, max_games=None):
     key = f"scan_{steam_id}_{max_games or 'all'}"
     v = _scan_cache.get(key)
-    if v and time.time() - v[0] < _SCAN_TTL: return v[1]
+    if v and time.time() - v[0] < _SCAN_TTL:
+        return v[1]
     dv = disk_cache_get(key, _SCAN_TTL)
-    if dv is not None: _scan_cache[key] = (time.time(), dv); return dv
+    if dv is not None:
+        _scan_cache[key] = (time.time(), dv)
+        return dv
     games = _limit_games(games, steam_id)
     all_games = [g for g in games if g.get("appid")]
     played = sorted([g for g in all_games if g.get("playtime_forever", 0) > 0],
                     key=lambda g: g.get("playtime_forever", 0), reverse=True)
     unplayed = [g for g in all_games if g.get("playtime_forever", 0) == 0]
-    if max_games: played = played[:max_games]
+    if max_games:
+        played = played[:max_games]
     to_scan = played + unplayed
-    if len(to_scan) > MAX_ACH_SCAN: to_scan = to_scan[:MAX_ACH_SCAN]
+    if len(to_scan) > MAX_ACH_SCAN:
+        to_scan = to_scan[:MAX_ACH_SCAN]
     result = {"platinums": [], "rare": [], "total_achievements": 0,
               "per_game": {}, "scanned_games": 0}
+
     def process(g):
         appid = g["appid"]
         try:
             achs = api.get_player_achievements(steam_id, appid, retries=2)
-            if not achs: return None
+            if not achs:
+                return None
             al = [a for a in achs if a.get("achieved") in (1, True, "1")]
-            achieved = len(al); total = len(achs)
+            achieved = len(al)
+            total = len(achs)
             is_plat = total > 0 and achieved == total
             rare_local = []
             if 0 < achieved < total:
@@ -568,16 +748,20 @@ def scan_achievements_cached(steam_id, games, max_games=None):
                         if p < 5.0:
                             rare_local.append({"game": g.get("name", "—"),
                                                "name": a.get("name") or api_n, "percent": p})
-                except Exception: pass
+                except Exception:
+                    pass
             return {"appid": appid, "name": g.get("name", "—"),
                     "hours": round(g.get("playtime_forever", 0) / 60, 1),
                     "achieved": achieved, "total": total, "is_platinum": is_plat,
                     "rare": rare_local,
                     "percent": round(achieved / total * 100, 1) if total else 0.0}
-        except Exception: return None
+        except Exception:
+            return None
+
     with ThreadPoolExecutor(max_workers=32) as ex:
         for r in ex.map(process, to_scan):
-            if not r: continue
+            if not r:
+                continue
             result["scanned_games"] += 1
             result["total_achievements"] += r["achieved"]
             result["per_game"][str(r["appid"])] = r
@@ -588,7 +772,8 @@ def scan_achievements_cached(steam_id, games, max_games=None):
             result["rare"].extend(r["rare"])
     result["platinums"].sort(key=lambda x: x["hours"], reverse=True)
     result["rare"].sort(key=lambda x: x["percent"])
-    _scan_cache[key] = (time.time(), result); disk_cache_set(key, result)
+    _scan_cache[key] = (time.time(), result)
+    disk_cache_set(key, result)
     return result
 
 
@@ -596,9 +781,11 @@ def scan_achievements_cached(steam_id, games, max_games=None):
 bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
 dp = Dispatcher()
 
+
 def kb_webapp():
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="🚀 Открыть", web_app=WebAppInfo(url=WEBAPP_URL))]])
+
 
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
@@ -615,6 +802,7 @@ async def cmd_start(message: Message):
         "/settings — настройки",
         reply_markup=kb_webapp())
 
+
 @dp.message(Command("help"))
 async def cmd_help(message: Message):
     await message.answer(
@@ -626,6 +814,7 @@ async def cmd_help(message: Message):
         "/find [ник] — поиск\n/digest_on — вкл дайджест\n"
         "/digest_off — выкл дайджест\n/stop — удалить все",
         reply_markup=kb_webapp())
+
 
 @dp.message(Command("stats"))
 async def cmd_stats(message: Message):
@@ -640,42 +829,53 @@ async def cmd_stats(message: Message):
         f"📬 Дайджест: <b>{d}</b>",
         reply_markup=kb_webapp())
 
+
 @dp.message(Command("my_watch"))
 async def cmd_my_watch(message: Message):
     subs = db_query("SELECT * FROM subscriptions WHERE chat_id=?", (message.chat.id,), fetch=True)
     fw = db_query("SELECT * FROM friend_watch WHERE chat_id=?", (message.chat.id,), fetch=True)
     if not subs and not fw:
-        await message.answer("📭 Пусто.", reply_markup=kb_webapp()); return
+        await message.answer("📭 Пусто.", reply_markup=kb_webapp())
+        return
     text = ""
     if subs:
         text += "🔔 <b>Профили:</b>\n\n"
         for s in subs:
             marks = []
-            if s["watch_vac"]: marks.append("🛡")
-            if s["watch_ach"]: marks.append("🏆")
+            if s["watch_vac"]:
+                marks.append("🛡")
+            if s["watch_ach"]:
+                marks.append("🏆")
             text += f"• <b>{s['nickname']}</b> — {' '.join(marks) or '—'}\n"
         text += "\n"
     if fw:
         text += "👥 <b>Друзья:</b>\n\n"
         for f in fw:
             marks = []
-            if f["watch_online"]: marks.append("🟢")
-            if f["watch_games"]: marks.append("🎮")
-            if f["watch_ach"]: marks.append("🏆")
+            if f["watch_online"]:
+                marks.append("🟢")
+            if f["watch_games"]:
+                marks.append("🎮")
+            if f["watch_ach"]:
+                marks.append("🏆")
             text += f"• <b>{f['nickname']}</b> — {' '.join(marks) or '—'}\n"
     await message.answer(text, reply_markup=kb_webapp())
+
 
 @dp.message(Command("top_games"))
 async def cmd_top_games(message: Message):
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
         await message.answer("Использование: <code>/top_games 7656119...</code>",
-                              reply_markup=kb_webapp()); return
+                              reply_markup=kb_webapp())
+        return
     await message.answer("⏳ Загружаю...")
     try:
         sid = await asyncio.to_thread(resolve_id, args[1])
         games, gc = await asyncio.to_thread(api.get_owned_games, sid)
-        if not games: await message.answer("Пусто или скрыто"); return
+        if not games:
+            await message.answer("Пусто или скрыто")
+            return
         top = sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:10]
         th = sum(g.get("playtime_forever", 0) for g in games) / 60
         text = f"🎮 <b>Топ-10 игр</b>\n\nВсего: {gc} игр • {int(th)} ч\n\n"
@@ -683,27 +883,37 @@ async def cmd_top_games(message: Message):
             h = g.get("playtime_forever", 0) / 60
             text += f"{i}. {g.get('name', '—')} — <b>{h:.1f} ч</b>\n"
         await message.answer(text, reply_markup=kb_webapp())
-    except Exception as e: await message.answer(f"❌ {e}")
+    except Exception as e:
+        await message.answer(f"❌ {e}")
+
 
 @dp.message(Command("price"))
 async def cmd_price(message: Message):
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
         await message.answer("Использование: <code>/price 7656119...</code>",
-                              reply_markup=kb_webapp()); return
+                              reply_markup=kb_webapp())
+        return
     await message.answer("⏳ Считаю...")
     try:
         sid = await asyncio.to_thread(resolve_id, args[1])
         games, _ = await asyncio.to_thread(api.get_owned_games, sid)
-        if not games: await message.answer("Пусто или скрыто"); return
+        if not games:
+            await message.answer("Пусто или скрыто")
+            return
         appids = [g["appid"] for g in games if g.get("appid")]
         prices = await asyncio.to_thread(api.get_game_prices_batch, appids)
-        total = 0.0; pr = fr = un = 0
+        total = 0.0
+        pr = fr = un = 0
         for a in appids:
             p, f, _s = prices.get(a, (0.0, False, None))
-            if f: fr += 1
-            elif p > 0: total += p; pr += 1
-            else: un += 1
+            if f:
+                fr += 1
+            elif p > 0:
+                total += p
+                pr += 1
+            else:
+                un += 1
         total_str = f"{int(total):,}".replace(",", " ")
         await message.answer(
             f"💰 <b>Стоимость библиотеки</b>\n\n"
@@ -711,14 +921,17 @@ async def cmd_price(message: Message):
             f"📊 Проверено: {len(appids)}\n✅ Платных: {pr}\n"
             f"🆓 Бесплатных: {fr}\n❓ Неизвестно: {un}",
             reply_markup=kb_webapp())
-    except Exception as e: await message.answer(f"❌ {e}")
+    except Exception as e:
+        await message.answer(f"❌ {e}")
+
 
 @dp.message(Command("find"))
 async def cmd_find(message: Message):
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
         await message.answer("Использование: <code>/find username</code>",
-                              reply_markup=kb_webapp()); return
+                              reply_markup=kb_webapp())
+        return
     try:
         sid = await asyncio.to_thread(api.resolve_vanity, args[1])
         p = await asyncio.to_thread(api.get_player_summary, sid)
@@ -726,7 +939,9 @@ async def cmd_find(message: Message):
             f"✅ Найдено!\n\n👤 <b>{p.get('personaname', '—')}</b>\n"
             f"🆔 <code>{sid}</code>\n🌍 {p.get('loccountrycode', '—')}",
             reply_markup=kb_webapp())
-    except Exception: await message.answer("❌ Не найден")
+    except Exception:
+        await message.answer("❌ Не найден")
+
 
 @dp.message(Command("settings"))
 async def cmd_settings(message: Message):
@@ -735,12 +950,14 @@ async def cmd_settings(message: Message):
     await message.answer(f"⚙️ Дайджест: <b>{d}</b>\n\n/digest_on или /digest_off",
                           reply_markup=kb_webapp())
 
+
 @dp.message(Command("digest_on"))
 async def cmd_digest_on(message: Message):
     db_query("""INSERT INTO user_settings (chat_id, digest, created_at) VALUES (?, 1, ?)
                 ON CONFLICT(chat_id) DO UPDATE SET digest=1""",
              (message.chat.id, int(time.time())))
     await message.answer("✅ Дайджест включён")
+
 
 @dp.message(Command("digest_off"))
 async def cmd_digest_off(message: Message):
@@ -749,6 +966,7 @@ async def cmd_digest_off(message: Message):
              (message.chat.id, int(time.time())))
     await message.answer("❌ Дайджест выключен")
 
+
 @dp.message(Command("stop"))
 async def cmd_stop(message: Message):
     db_query("DELETE FROM subscriptions WHERE chat_id=?", (message.chat.id,))
@@ -756,9 +974,25 @@ async def cmd_stop(message: Message):
     db_query("DELETE FROM friend_state WHERE chat_id=?", (message.chat.id,))
     await message.answer("🗑 Удалено", reply_markup=kb_webapp())
 
+
 async def start_bot():
-    try: await bot.delete_webhook(drop_pending_updates=True)
-    except Exception: pass
+    try:
+        await bot.delete_webhook(drop_pending_updates=True)
+    except Exception:
+        pass
+
+    # === Кнопка меню слева от поля ввода = WebApp ===
+    try:
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(
+                text="🎮 Steam Stats",
+                web_app=WebAppInfo(url=WEBAPP_URL),
+            )
+        )
+        log.info("Menu button установлена → WebApp")
+    except Exception as e:
+        log.warning(f"Не удалось установить menu button: {e}")
+
     log.info("Бот запущен")
     await dp.start_polling(bot, allowed_updates=["message", "callback_query"])
 
@@ -770,16 +1004,20 @@ async def monitor_subscriptions():
         try:
             await asyncio.sleep(MONITOR_INTERVAL)
             subs = await asyncio.to_thread(lambda: db_query("SELECT * FROM subscriptions", fetch=True))
-            if not subs: continue
+            if not subs:
+                continue
             by_steam = {}
-            for s in subs: by_steam.setdefault(s["steam_id"], []).append(s)
+            for s in subs:
+                by_steam.setdefault(s["steam_id"], []).append(s)
             for steam_id, us in by_steam.items():
                 try:
                     bans = await asyncio.to_thread(api.get_player_bans, steam_id)
                     vac_now = 1 if bans.get("VACBanned") else 0
-                    try: games, gc = await asyncio.to_thread(api.get_owned_games, steam_id)
+                    try:
+                        games, gc = await asyncio.to_thread(api.get_owned_games, steam_id)
                     except Exception as e:
-                        if _is_private_error(e): continue
+                        if _is_private_error(e):
+                            continue
                         raise
                     gc = gc or 0
                     need_ach = any(u["watch_ach"] for u in us)
@@ -787,12 +1025,16 @@ async def monitor_subscriptions():
                     if need_ach and games:
                         top = sorted([g for g in games if g.get("appid")],
                                      key=lambda g: g.get("playtime_forever", 0), reverse=True)[:30]
+
                         def count_ach(g):
                             try:
                                 achs = api.get_player_achievements(steam_id, g["appid"])
                                 return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                            except Exception: return 0
-                        with ThreadPoolExecutor(max_workers=10) as ex: ac = sum(ex.map(count_ach, top))
+                            except Exception:
+                                return 0
+
+                        with ThreadPoolExecutor(max_workers=10) as ex:
+                            ac = sum(ex.map(count_ach, top))
                     for s in us:
                         if s["watch_vac"]:
                             if vac_now == 1 and not s["last_vac_status"]:
@@ -812,9 +1054,11 @@ async def monitor_subscriptions():
                                     last_games_count=?, last_check=?, nickname=? WHERE id=?""",
                                  (vac_now, ac if ac is not None else s["last_achievements"],
                                   gc, int(time.time()), s["nickname"], s["id"]))
-                except Exception as e: log.warning(f"Monitor {steam_id}: {e}")
+                except Exception as e:
+                    log.warning(f"Monitor {steam_id}: {e}")
         except Exception as e:
-            log.error(f"Monitor: {e}"); await asyncio.sleep(60)
+            log.error(f"Monitor: {e}")
+            await asyncio.sleep(60)
 
 
 async def friend_watch_loop():
@@ -823,20 +1067,25 @@ async def friend_watch_loop():
     while True:
         try:
             fw = await asyncio.to_thread(lambda: db_query("SELECT * FROM friend_watch", fetch=True))
-            if not fw: await asyncio.sleep(FAST_INTERVAL); continue
+            if not fw:
+                await asyncio.sleep(FAST_INTERVAL)
+                continue
             by_steam = {}
-            for f in fw: by_steam.setdefault(f["steam_id"], []).append(f)
+            for f in fw:
+                by_steam.setdefault(f["steam_id"], []).append(f)
             for owner_sid, watchers in by_steam.items():
                 try:
                     friends, _ = await asyncio.to_thread(api.get_friend_list, owner_sid)
-                    if not friends: continue
+                    if not friends:
+                        continue
                     friend_ids = [x["steamid"] for x in friends]
                     profiles = await asyncio.to_thread(api.get_friend_summaries, friend_ids)
                     for watcher in watchers:
                         cid = watcher["chat_id"]
                         for p in profiles:
                             fid = p.get("steamid")
-                            if not fid: continue
+                            if not fid:
+                                continue
                             new_state = p.get("personastate", 0)
                             new_game = p.get("gameextrainfo", "") or ""
                             prev = await asyncio.to_thread(lambda: db_query(
@@ -862,8 +1111,10 @@ async def friend_watch_loop():
                                     personastate=excluded.personastate, game=excluded.game,
                                     updated_at=excluded.updated_at
                             """, (cid, owner_sid, fid, new_state, new_game, int(time.time()))))
-                except Exception as e: log.warning(f"FW {owner_sid}: {e}")
-        except Exception as e: log.error(f"FW: {e}")
+                except Exception as e:
+                    log.warning(f"FW {owner_sid}: {e}")
+        except Exception as e:
+            log.error(f"FW: {e}")
         await asyncio.sleep(FAST_INTERVAL)
 
 
@@ -874,31 +1125,42 @@ async def friend_library_loop():
         try:
             fw = await asyncio.to_thread(lambda: db_query(
                 "SELECT * FROM friend_watch WHERE watch_games=1 OR watch_ach=1", fetch=True))
-            if not fw: await asyncio.sleep(SLOW_INTERVAL); continue
+            if not fw:
+                await asyncio.sleep(SLOW_INTERVAL)
+                continue
             by_steam = {}
-            for f in fw: by_steam.setdefault(f["steam_id"], []).append(f)
+            for f in fw:
+                by_steam.setdefault(f["steam_id"], []).append(f)
             for owner_sid, watchers in by_steam.items():
                 try:
                     friends, _ = await asyncio.to_thread(api.get_friend_list, owner_sid)
-                    if not friends: continue
+                    if not friends:
+                        continue
                     friend_ids = [x["steamid"] for x in friends][:30]
                     profiles = await asyncio.to_thread(api.get_friend_summaries, friend_ids)
                     for p in profiles:
                         fid = p.get("steamid")
-                        if not fid: continue
-                        try: games, gc = await asyncio.to_thread(api.get_owned_games, fid)
-                        except Exception: continue
+                        if not fid:
+                            continue
+                        try:
+                            games, gc = await asyncio.to_thread(api.get_owned_games, fid)
+                        except Exception:
+                            continue
                         gc = gc or 0
                         ac = None
                         if any(w["watch_ach"] for w in watchers) and games:
                             top = sorted([g for g in games if g.get("appid")],
                                          key=lambda g: g.get("playtime_forever", 0), reverse=True)[:10]
+
                             def c_ach(g):
                                 try:
                                     achs = api.get_player_achievements(fid, g["appid"])
                                     return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                                except Exception: return 0
-                            with ThreadPoolExecutor(max_workers=5) as ex: ac = sum(ex.map(c_ach, top))
+                                except Exception:
+                                    return 0
+
+                            with ThreadPoolExecutor(max_workers=5) as ex:
+                                ac = sum(ex.map(c_ach, top))
                         for w in watchers:
                             cid = w["chat_id"]
                             prev = await asyncio.to_thread(lambda: db_query(
@@ -920,8 +1182,10 @@ async def friend_library_loop():
                                     games_count=excluded.games_count, ach_count=excluded.ach_count,
                                     updated_at=excluded.updated_at
                             """, (cid, owner_sid, fid, gc, ac or 0, int(time.time()))))
-                except Exception as e: log.warning(f"FL {owner_sid}: {e}")
-        except Exception as e: log.error(f"FL: {e}")
+                except Exception as e:
+                    log.warning(f"FL {owner_sid}: {e}")
+        except Exception as e:
+            log.error(f"FL: {e}")
         await asyncio.sleep(SLOW_INTERVAL)
 
 
@@ -931,7 +1195,8 @@ async def daily_snapshot_loop():
         try:
             now = datetime.now()
             target = now.replace(hour=4, minute=0, second=0, microsecond=0)
-            if target <= now: target = target.replace(day=target.day + 1)
+            if target <= now:
+                target += timedelta(days=1)
             await asyncio.sleep((target - now).total_seconds())
             subs = await asyncio.to_thread(lambda: db_query(
                 "SELECT DISTINCT steam_id FROM subscriptions", fetch=True))
@@ -939,15 +1204,19 @@ async def daily_snapshot_loop():
                 sid = s["steam_id"]
                 try:
                     games, gc = await asyncio.to_thread(api.get_owned_games, sid)
-                    if not games: continue
+                    if not games:
+                        continue
                     th = sum(g.get("playtime_forever", 0) for g in games) / 60
                     scan = await asyncio.to_thread(scan_achievements_cached, sid, games, 100)
                     await asyncio.to_thread(lambda: db_query(
                         "INSERT INTO snapshots (steam_id, ts, games_count, hours, ach, plats, payload) VALUES (?,?,?,?,?,?,?)",
                         (sid, int(time.time()), gc, th, scan["total_achievements"],
                          len(scan["platinums"]), "{}")))
-                except Exception: pass
-        except Exception as e: log.error(f"Snap: {e}"); await asyncio.sleep(3600)
+                except Exception:
+                    pass
+        except Exception as e:
+            log.error(f"Snap: {e}")
+            await asyncio.sleep(3600)
 
 
 async def daily_digest_loop():
@@ -956,7 +1225,8 @@ async def daily_digest_loop():
         try:
             now = datetime.now()
             target = now.replace(hour=DIGEST_HOUR, minute=0, second=0, microsecond=0)
-            if target <= now: target = target.replace(day=target.day + 1)
+            if target <= now:
+                target += timedelta(days=1)
             await asyncio.sleep((target - now).total_seconds())
             users = await asyncio.to_thread(lambda: db_query(
                 "SELECT chat_id FROM user_settings WHERE digest=1", fetch=True))
@@ -966,22 +1236,29 @@ async def daily_digest_loop():
                     subs = await asyncio.to_thread(lambda: db_query(
                         "SELECT steam_id, nickname FROM subscriptions WHERE chat_id=?",
                         (cid,), fetch=True))
-                    if not subs: continue
+                    if not subs:
+                        continue
                     text = "☀️ <b>Доброе утро!</b>\n\n📊 Дайджест:\n\n"
                     for s in subs[:3]:
-                        sid = s["steam_id"]; nick = s["nickname"]
+                        sid = s["steam_id"]
+                        nick = s["nickname"]
                         try:
                             games, gc = await asyncio.to_thread(api.get_owned_games, sid)
-                            if not games: continue
+                            if not games:
+                                continue
                             th = sum(g.get("playtime_forever", 0) for g in games) / 60
                             h2 = sum(g.get("playtime_2weeks", 0) for g in games) / 60
                             text += f"👤 <b>{nick}</b>\n🎮 {gc} игр • ⏱️ {int(th)} ч\n"
-                            if h2 > 0: text += f"🔥 За 2 нед: {h2:.1f} ч\n"
+                            if h2 > 0:
+                                text += f"🔥 За 2 нед: {h2:.1f} ч\n"
                             text += "\n"
-                        except Exception: continue
+                        except Exception:
+                            continue
                     await bot.send_message(cid, text, reply_markup=kb_webapp())
-                except Exception: pass
-        except Exception: await asyncio.sleep(3600)
+                except Exception:
+                    pass
+        except Exception:
+            await asyncio.sleep(3600)
 
 
 async def discount_watch_loop():
@@ -992,32 +1269,41 @@ async def discount_watch_loop():
             subs = await asyncio.to_thread(lambda: db_query(
                 "SELECT DISTINCT chat_id, steam_id FROM subscriptions", fetch=True))
             for s in subs:
-                cid = s["chat_id"]; sid = s["steam_id"]
+                cid = s["chat_id"]
+                sid = s["steam_id"]
                 try:
                     r = await asyncio.to_thread(api._req,
                         f"{api.BASE}/IWishlistService/GetWishlist/v1/", {"steamid": sid})
-                    if r.status_code != 200: continue
+                    if r.status_code != 200:
+                        continue
                     jd = r.json().get("response", {})
-                    if not isinstance(jd, dict): continue
+                    if not isinstance(jd, dict):
+                        continue
                     items = jd.get("items", [])
-                    if not isinstance(items, list): continue
+                    if not isinstance(items, list):
+                        continue
                     for item in items[:20]:
                         appid = item.get("appid")
-                        if not appid: continue
+                        if not appid:
+                            continue
                         try:
                             rr = await asyncio.to_thread(_session.get,
                                 f"{api.STORE}/appdetails",
                                 params={"appids": appid, "cc": "ru", "l": "russian"})
-                            if rr.status_code != 200: continue
+                            if rr.status_code != 200:
+                                continue
                             d = rr.json().get(str(appid), {})
-                            if not d.get("success"): continue
+                            if not d.get("success"):
+                                continue
                             info = d.get("data", {})
                             pi = info.get("price_overview")
-                            if not pi: continue
+                            if not pi:
+                                continue
                             disc = pi.get("discount_percent", 0)
                             final = pi.get("final", 0) / 100.0
                             name = info.get("name", f"App {appid}")
-                            if disc <= 0: continue
+                            if disc <= 0:
+                                continue
                             prev = await asyncio.to_thread(lambda: db_query(
                                 "SELECT last_discount FROM wishlist_discounts WHERE chat_id=? AND steam_id=? AND appid=?",
                                 (cid, sid, appid), fetch=True))
@@ -1033,9 +1319,12 @@ async def discount_watch_loop():
                                     last_discount=excluded.last_discount, last_price=excluded.last_price,
                                     updated_at=excluded.updated_at
                             """, (cid, sid, appid, name, disc, final, int(time.time()))))
-                        except Exception: continue
-                except Exception: pass
-        except Exception: pass
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
+        except Exception:
+            pass
         await asyncio.sleep(DISCOUNT_INTERVAL)
 
 
@@ -1043,24 +1332,32 @@ async def discount_watch_loop():
 app = FastAPI(title="Steam Mini App")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
+
 def get_chat_id(init_data: str):
     try:
         from urllib.parse import parse_qs
         params = parse_qs(init_data)
         uj = params.get("user", [None])[0]
-        if not uj: return None
+        if not uj:
+            return None
         return int(_json.loads(uj).get("id"))
-    except Exception: return None
+    except Exception:
+        return None
+
 
 @app.get("/", response_class=HTMLResponse)
 async def root():
     try:
-        with open("index.html", "r", encoding="utf-8") as f: return f.read()
+        with open("index.html", "r", encoding="utf-8") as f:
+            return f.read()
     except FileNotFoundError:
         return HTMLResponse("<h1>index.html не найден</h1>", status_code=500)
 
+
 @app.get("/favicon.ico")
-async def favicon(): return Response(status_code=204)
+async def favicon():
+    return Response(status_code=204)
+
 
 @app.get("/health")
 async def health():
@@ -1071,29 +1368,39 @@ async def health():
 async def api_subscribe(request: Request):
     try:
         data = await request.json()
-        init_data = data.get("initData", ""); raw = (data.get("steam_id") or "").strip()
-        wv = bool(data.get("watch_vac", False)); wa = bool(data.get("watch_ach", False))
-        if not raw: raise HTTPException(400, "steam_id обязателен")
+        init_data = data.get("initData", "")
+        raw = (data.get("steam_id") or "").strip()
+        wv = bool(data.get("watch_vac", False))
+        wa = bool(data.get("watch_ach", False))
+        if not raw:
+            raise HTTPException(400, "steam_id обязателен")
         cid = get_chat_id(init_data)
-        if not cid: raise HTTPException(400, "Нет Telegram user")
+        if not cid:
+            raise HTTPException(400, "Нет Telegram user")
         sid = await asyncio.to_thread(resolve_id, raw)
         profile = await asyncio.to_thread(api.get_player_summary, sid)
         nick = profile.get("personaname", "—")
         bans = await asyncio.to_thread(api.get_player_bans, sid)
         vn = 1 if bans.get("VACBanned") else 0
-        try: games, gc = await asyncio.to_thread(api.get_owned_games, sid)
-        except Exception: games, gc = [], 0
+        try:
+            games, gc = await asyncio.to_thread(api.get_owned_games, sid)
+        except Exception:
+            games, gc = [], 0
         gc = gc or 0
         ac = 0
         if wa and games:
             top = sorted([g for g in games if g.get("appid")],
                          key=lambda g: g.get("playtime_forever", 0), reverse=True)[:30]
+
             def ca(g):
                 try:
                     achs = api.get_player_achievements(sid, g["appid"])
                     return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                except Exception: return 0
-            with ThreadPoolExecutor(max_workers=10) as ex: ac = sum(ex.map(ca, top))
+                except Exception:
+                    return 0
+
+            with ThreadPoolExecutor(max_workers=10) as ex:
+                ac = sum(ex.map(ca, top))
         existing = db_query("SELECT * FROM subscriptions WHERE chat_id=? AND steam_id=?",
                             (cid, sid), fetch=True)
         if existing:
@@ -1106,20 +1413,25 @@ async def api_subscribe(request: Request):
                     WHERE chat_id=? AND steam_id=?""",
                  (vn, ac, gc, int(time.time()), cid, sid))
         return JSONResponse({"status": "ok", "nickname": nick})
-    except HTTPException: raise
+    except HTTPException:
+        raise
     except Exception as e:
-        log.exception("subscribe"); return JSONResponse(status_code=500, content={"error": str(e)})
+        log.exception("subscribe")
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/friend_watch")
 async def api_friend_watch(request: Request):
     try:
         data = await request.json()
-        init_data = data.get("initData", ""); raw = (data.get("steam_id") or "").strip()
-        wo = bool(data.get("watch_online", True)); wg = bool(data.get("watch_games", True))
+        init_data = data.get("initData", "")
+        raw = (data.get("steam_id") or "").strip()
+        wo = bool(data.get("watch_online", True))
+        wg = bool(data.get("watch_games", True))
         wa = bool(data.get("watch_ach", True))
         cid = get_chat_id(init_data)
-        if not cid: raise HTTPException(400, "Нет Telegram user")
+        if not cid:
+            raise HTTPException(400, "Нет Telegram user")
         sid = await asyncio.to_thread(resolve_id, raw)
         profile = await asyncio.to_thread(api.get_player_summary, sid)
         nick = profile.get("personaname", "—")
@@ -1132,8 +1444,10 @@ async def api_friend_watch(request: Request):
             db_query("INSERT INTO friend_watch (chat_id, steam_id, nickname, watch_online, watch_games, watch_ach, created_at) VALUES (?,?,?,?,?,?,?)",
                      (cid, sid, nick, 1 if wo else 0, 1 if wg else 0, 1 if wa else 0, int(time.time())))
         return JSONResponse({"status": "ok", "nickname": nick})
-    except HTTPException: raise
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/my_watch_status")
@@ -1143,7 +1457,8 @@ async def api_my_watch_status(request: Request):
         cid = get_chat_id(data.get("initData", ""))
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         if not cid:
-            return JSONResponse({"sub_vac": False, "sub_ach": False, "fw_online": False, "fw_games": False, "fw_ach": False})
+            return JSONResponse({"sub_vac": False, "sub_ach": False, "fw_online": False,
+                                  "fw_games": False, "fw_ach": False})
         s = db_query("SELECT * FROM subscriptions WHERE chat_id=? AND steam_id=?", (cid, sid), fetch=True)
         f = db_query("SELECT * FROM friend_watch WHERE chat_id=? AND steam_id=?", (cid, sid), fetch=True)
         return JSONResponse({
@@ -1153,7 +1468,8 @@ async def api_my_watch_status(request: Request):
             "fw_games": bool(f[0]["watch_games"]) if f else False,
             "fw_ach": bool(f[0]["watch_ach"]) if f else False,
         })
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/profile")
@@ -1161,27 +1477,35 @@ async def api_profile(request: Request):
     try:
         data = await request.json()
         raw = (data.get("steam_id") or "").strip()
-        if not raw: raise HTTPException(400, "steam_id обязателен")
+        if not raw:
+            raise HTTPException(400, "steam_id обязателен")
         sid = await asyncio.to_thread(resolve_id, raw)
-        try: profile = await asyncio.to_thread(api.get_player_summary, sid)
+        try:
+            profile = await asyncio.to_thread(api.get_player_summary, sid)
         except Exception as e:
-            if _is_private_error(e): return private_response()
+            if _is_private_error(e):
+                return private_response()
             return JSONResponse({"error": "Профиль не найден"}, status_code=404)
         bans = await asyncio.to_thread(api.get_player_bans, sid)
-        games_count = 0; hours_total = 0.0; hours_2weeks = 0.0
+        games_count = 0
+        hours_total = 0.0
+        hours_2weeks = 0.0
         try:
             games, gc = await asyncio.to_thread(api.get_owned_games, sid)
             games_count = gc or len(games)
             hours_total = sum(g.get("playtime_forever", 0) for g in games) / 60
             hours_2weeks = sum(g.get("playtime_2weeks", 0) for g in games) / 60
-        except Exception: pass
+        except Exception:
+            pass
         cid = get_chat_id(data.get("initData", ""))
         sv = sa = False
         if cid:
             for s in await asyncio.to_thread(lambda: db_query(
                 "SELECT * FROM subscriptions WHERE chat_id=?", (cid,), fetch=True)):
                 if s["steam_id"] == sid:
-                    sv = bool(s["watch_vac"]); sa = bool(s["watch_ach"]); break
+                    sv = bool(s["watch_vac"])
+                    sa = bool(s["watch_ach"])
+                    break
         personastate = profile.get("personastate", 0)
         lastlogoff = profile.get("lastlogoff", 0)
         if personastate == 0 and lastlogoff and (time.time() - lastlogoff) < 300:
@@ -1201,9 +1525,11 @@ async def api_profile(request: Request):
             "hours_total": round(hours_total, 1),
             "hours_2weeks": round(hours_2weeks, 1),
         })
-    except HTTPException: raise
+    except HTTPException:
+        raise
     except Exception as e:
-        log.exception("profile"); return JSONResponse(status_code=500, content={"error": str(e)})
+        log.exception("profile")
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/games")
@@ -1211,11 +1537,14 @@ async def api_games(request: Request):
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        try: games, gc = await asyncio.to_thread(api.get_owned_games, sid)
+        try:
+            games, gc = await asyncio.to_thread(api.get_owned_games, sid)
         except Exception as e:
-            if _is_private_error(e): return private_response("Библиотека скрыта")
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта")
             raise
-        if not games: return JSONResponse({"total": gc, "top": [], "hours_total": 0, "hours_2weeks": 0})
+        if not games:
+            return JSONResponse({"total": gc, "top": [], "hours_total": 0, "hours_2weeks": 0})
         th = sum(g.get("playtime_forever", 0) for g in games) / 60
         h2 = sum(g.get("playtime_2weeks", 0) for g in games) / 60
         top = sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:20]
@@ -1225,7 +1554,8 @@ async def api_games(request: Request):
                                        "hours": round(g.get("playtime_forever", 0) / 60, 1),
                                        "hours_2weeks": round(g.get("playtime_2weeks", 0) / 60, 1)} for g in top]})
     except Exception as e:
-        log.exception("games"); return JSONResponse(status_code=500, content={"error": str(e)})
+        log.exception("games")
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/friends")
@@ -1242,20 +1572,29 @@ async def api_friends(request: Request):
         profiles = await asyncio.to_thread(api.get_friend_summaries, ids)
         ing, on, off = [], [], []
         for p in profiles:
-            s = p.get("steamid", ""); n = p.get("personaname", "—"); a = p.get("avatar", "")
-            st = p.get("personastate", 0); g = p.get("gameextrainfo", "")
+            s = p.get("steamid", "")
+            n = p.get("personaname", "—")
+            a = p.get("avatar", "")
+            st = p.get("personastate", 0)
+            g = p.get("gameextrainfo", "")
             lo = p.get("lastlogoff", 0)
-            if st == 0 and lo and (time.time() - lo) < 300: st = 1
+            if st == 0 and lo and (time.time() - lo) < 300:
+                st = 1
             e = {"steam_id": s, "name": n, "avatar": a}
-            if g: ing.append({**e, "game": g})
-            elif st == 1: on.append(e)
-            else: off.append(e)
-        for l in (ing, on, off): l.sort(key=lambda x: x["name"].lower())
+            if g:
+                ing.append({**e, "game": g})
+            elif st == 1:
+                on.append(e)
+            else:
+                off.append(e)
+        for l in (ing, on, off):
+            l.sort(key=lambda x: x["name"].lower())
         return JSONResponse({"total": len(friends), "loaded": len(profiles),
                               "in_game": ing[:500], "online": on[:500], "offline": off[:500],
                               "in_game_count": len(ing), "online_count": len(on), "offline_count": len(off)})
     except Exception as e:
-        log.exception("friends"); return JSONResponse(status_code=500, content={"error": str(e)})
+        log.exception("friends")
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/friends_top")
@@ -1264,19 +1603,27 @@ async def api_friends_top(request: Request):
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         friends, _ = await asyncio.to_thread(api.get_friend_list, sid)
-        if not friends: return JSONResponse({"top": []})
+        if not friends:
+            return JSONResponse({"top": []})
         fids = [f["steamid"] for f in friends[:20]]
+
         def lh(fid):
             try:
-                p = api.get_player_summary(fid); g, c = api.get_owned_games(fid)
+                p = api.get_player_summary(fid)
+                g, c = api.get_owned_games(fid)
                 h = round(sum(x.get("playtime_forever", 0) for x in g) / 60, 1)
                 return {"steam_id": fid, "nickname": p.get("personaname", "—"),
                         "avatar": p.get("avatar", ""), "hours": h, "games": c}
-            except Exception: return None
-        with ThreadPoolExecutor(max_workers=10) as ex: results = list(ex.map(lh, fids))
-        top = [r for r in results if r][:20]; top.sort(key=lambda x: x["hours"], reverse=True)
+            except Exception:
+                return None
+
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            results = list(ex.map(lh, fids))
+        top = [r for r in results if r][:20]
+        top.sort(key=lambda x: x["hours"], reverse=True)
         return JSONResponse({"top": top})
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/goals")
@@ -1284,24 +1631,32 @@ async def api_goals(request: Request):
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        try: games, gc = await asyncio.to_thread(api.get_owned_games, sid)
+        try:
+            games, gc = await asyncio.to_thread(api.get_owned_games, sid)
         except Exception as e:
-            if _is_private_error(e): return private_response("Библиотека скрыта")
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта")
             raise
-        if not games: return JSONResponse({"goals": []})
+        if not games:
+            return JSONResponse({"goals": []})
         goals = []
         ab = [g for g in games if g.get("playtime_forever", 0) == 0]
-        if ab: goals.append({"icon": "🎮", "title": "Заброшенные игры", "current": 0,
-                              "target": min(5, len(ab)), "unit": f"из {len(ab)} не запускал",
-                              "hint": "Пройди хотя бы 5 игр"})
+        if ab:
+            goals.append({"icon": "🎮", "title": "Заброшенные игры", "current": 0,
+                          "target": min(5, len(ab)), "unit": f"из {len(ab)} не запускал",
+                          "hint": "Пройди хотя бы 5 игр"})
         pr = [g for g in games if g.get("playtime_2weeks", 0) > 0]
-        if pr: goals.append({"icon": "🔥", "title": "Серия активности", "current": len(pr),
-                              "target": 7, "unit": "из 7 (за 2 недели)", "hint": "Играй в 7+ игр"})
+        if pr:
+            goals.append({"icon": "🔥", "title": "Серия активности", "current": len(pr),
+                          "target": 7, "unit": "из 7 (за 2 недели)", "hint": "Играй в 7+ игр"})
         ld = await asyncio.to_thread(api.get_badges, sid)
         if ld:
-            cl = ld["player_level"]; xc = ld["player_xp"]
-            xf = ld["xp_needed_current_level"]; xt = ld["xp_needed_to_level_up"]
-            xin = xc - xf; xn = xt - xf
+            cl = ld["player_level"]
+            xc = ld["player_xp"]
+            xf = ld["xp_needed_current_level"]
+            xt = ld["xp_needed_to_level_up"]
+            xin = xc - xf
+            xn = xt - xf
             pct = round(xin / xn * 100, 1) if xn > 0 else 0
             goals.append({"icon": "🎖️", "title": f"Уровень Steam: {cl}", "current": xin,
                           "target": xn, "unit": f"XP (осталось {xt - xc})",
@@ -1320,7 +1675,8 @@ async def api_goals(request: Request):
                           "unit": f"осталось {hp['left']}", "hint": f"{hp['percent']}%"})
         return JSONResponse({"goals": goals})
     except Exception as e:
-        log.exception("goals"); return JSONResponse(status_code=500, content={"error": str(e)})
+        log.exception("goals")
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/achievements")
@@ -1328,9 +1684,11 @@ async def api_achievements(request: Request):
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        try: games, gc = await asyncio.to_thread(api.get_owned_games, sid)
+        try:
+            games, gc = await asyncio.to_thread(api.get_owned_games, sid)
         except Exception as e:
-            if _is_private_error(e): return private_response("Библиотека скрыта")
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта")
             raise
         if not games:
             return JSONResponse({"platinums": 0, "total_achievements": 0, "scanned_games": 0,
@@ -1341,7 +1699,8 @@ async def api_achievements(request: Request):
                               "scanned_games": scan["scanned_games"], "total_games": gc,
                               "list": scan["platinums"][:100], "rare": scan["rare"][:20]})
     except Exception as e:
-        log.exception("achievements"); return JSONResponse(status_code=500, content={"error": str(e)})
+        log.exception("achievements")
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/prices")
@@ -1350,27 +1709,35 @@ async def api_prices(request: Request):
         update_rates()
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        try: games, _ = await asyncio.to_thread(api.get_owned_games, sid)
+        try:
+            games, _ = await asyncio.to_thread(api.get_owned_games, sid)
         except Exception as e:
-            if _is_private_error(e): return private_response("Библиотека скрыта")
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта")
             raise
         appids = [g["appid"] for g in games if g.get("appid")]
         if not appids:
             return JSONResponse({"total_rub": 0, "priced": 0, "free": 0, "unavailable": 0, "checked": 0})
         prices = await asyncio.to_thread(api.get_game_prices_batch, appids)
-        total = 0.0; pr = fr = un = 0
+        total = 0.0
+        pr = fr = un = 0
         for appid in appids:
             p, f, _ = prices.get(appid, (0.0, False, None))
-            if f: fr += 1
-            elif p > 0: total += p; pr += 1
-            else: un += 1
+            if f:
+                fr += 1
+            elif p > 0:
+                total += p
+                pr += 1
+            else:
+                un += 1
         hint = None
         if _store_breaker.is_blocked() and pr > 0:
             hint = "Store API недоступен — SteamSpy"
         return JSONResponse({"total_rub": round(total, 2), "priced": pr, "free": fr,
                               "unavailable": un, "checked": len(appids), "hint": hint})
     except Exception as e:
-        log.exception("prices"); return JSONResponse(status_code=500, content={"error": str(e)})
+        log.exception("prices")
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/inventory")
@@ -1383,33 +1750,47 @@ async def api_inventory(request: Request):
             return JSONResponse({"total_count": 0, "unique_count": 0, "priced_count": 0,
                                   "total_rub": 0.0, "top": [], "hint": "Инвентарь пуст или скрыт"})
         tc = sum(i["amount"] for i in items)
+
         def imp(it):
-            n = it["name"].lower(); s = 0
-            if "★" in it["name"] or "knife" in n: s += 100
-            if "stattrak" in n: s += 50
-            if "gloves" in n or "перчатки" in n: s += 80
-            if "awp" in n or "ak-47" in n or "m4a" in n: s += 20
+            n = it["name"].lower()
+            s = 0
+            if "★" in it["name"] or "knife" in n:
+                s += 100
+            if "stattrak" in n:
+                s += 50
+            if "gloves" in n or "перчатки" in n:
+                s += 80
+            if "awp" in n or "ak-47" in n or "m4a" in n:
+                s += 20
             return -s
+
         sorted_items = sorted(items, key=imp)
         uniq, seen = [], set()
         for it in sorted_items:
             if it["name"] not in seen:
-                seen.add(it["name"]); uniq.append(it)
-                if len(uniq) >= 30: break
+                seen.add(it["name"])
+                uniq.append(it)
+                if len(uniq) >= 30:
+                    break
         prices = {}
+
         def fp(it):
-            p = api.get_market_price(it["name"], 730, 5); time.sleep(0.8)
+            p = api.get_market_price(it["name"], 730, 5)
+            time.sleep(0.8)
             return it["name"], p, it["amount"], it.get("icon", "")
+
         with ThreadPoolExecutor(max_workers=3) as ex:
             for n, p, a, ic in ex.map(fp, uniq):
-                if p > 0: prices[n] = {"price": p, "amount": a, "icon": ic}
+                if p > 0:
+                    prices[n] = {"price": p, "amount": a, "icon": ic}
         tr = sum(v["price"] * v["amount"] for v in prices.values())
         top = [{"name": k, "price": v["price"], "amount": v["amount"], "icon": v["icon"],
                 "total": v["price"] * v["amount"]} for k, v in prices.items()]
         top.sort(key=lambda x: x["total"], reverse=True)
         return JSONResponse({"total_count": tc, "unique_count": len(items),
                               "priced_count": len(prices), "total_rub": round(tr, 2), "top": top[:20]})
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/wishlist")
@@ -1417,7 +1798,8 @@ async def api_wishlist(request: Request):
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        if not sid: raise HTTPException(400, "steam_id обязателен")
+        if not sid:
+            raise HTTPException(400, "steam_id обязателен")
         try:
             r = api._req(f"{api.BASE}/IWishlistService/GetWishlist/v1/", {"steamid": sid})
             if r.status_code != 200:
@@ -1425,58 +1807,91 @@ async def api_wishlist(request: Request):
             jd = r.json()
         except Exception:
             return JSONResponse({"count": 0, "items": [], "total_rub": 0.0, "hint": "Wishlist недоступен"})
-        if not isinstance(jd, dict): return JSONResponse({"count": 0, "items": [], "total_rub": 0.0, "hint": "Пусто"})
+        if not isinstance(jd, dict):
+            return JSONResponse({"count": 0, "items": [], "total_rub": 0.0, "hint": "Пусто"})
         resp = jd.get("response", {})
-        if not isinstance(resp, dict): return JSONResponse({"count": 0, "items": [], "total_rub": 0.0, "hint": "Пусто"})
+        if not isinstance(resp, dict):
+            return JSONResponse({"count": 0, "items": [], "total_rub": 0.0, "hint": "Пусто"})
         items = resp.get("items", [])
-        if not isinstance(items, list): items = []
-        if not items: return JSONResponse({"count": 0, "items": [], "total_rub": 0.0, "hint": "Wishlist пуст"})
+        if not isinstance(items, list):
+            items = []
+        if not items:
+            return JSONResponse({"count": 0, "items": [], "total_rub": 0.0, "hint": "Wishlist пуст"})
+
         def prio(x):
-            if not isinstance(x, dict): return 999
-            p = x.get("priority", 999); return p if isinstance(p, int) else 999
-        items.sort(key=prio); top = [x for x in items[:20] if isinstance(x, dict)]
+            if not isinstance(x, dict):
+                return 999
+            p = x.get("priority", 999)
+            return p if isinstance(p, int) else 999
+
+        items.sort(key=prio)
+        top = [x for x in items[:20] if isinstance(x, dict)]
+
         def fii(item):
             appid = item.get("appid")
-            if not appid: return None
+            if not appid:
+                return None
             ck = f"wl_{appid}"
             cached = disk_cache_get(ck, 24 * 3600)
-            if cached is not None: return cached
-            name = f"App {appid}"; price = 0.0; is_free = False; discount = 0
+            if cached is not None:
+                return cached
+            name = f"App {appid}"
+            price = 0.0
+            is_free = False
+            discount = 0
             if not _store_breaker.is_blocked():
                 for cc in ["ru", "kz", "us"]:
                     try:
                         r = _session.get(f"{api.STORE}/appdetails",
                                          params={"appids": appid, "cc": cc, "l": "russian"},
                                          timeout=10, headers=get_random_headers())
-                        if r.status_code == 429: _store_breaker.record_429(); break
-                        if r.status_code != 200: continue
+                        if r.status_code == 429:
+                            _store_breaker.record_429()
+                            break
+                        if r.status_code != 200:
+                            continue
                         d = r.json().get(str(appid), {})
-                        if not d.get("success"): continue
+                        if not d.get("success"):
+                            continue
                         db = d.get("data", {}) or {}
                         rn = db.get("name")
-                        if rn: name = rn
-                        if db.get("is_free"): is_free = True; price = 0; break
+                        if rn:
+                            name = rn
+                        if db.get("is_free"):
+                            is_free = True
+                            price = 0
+                            break
                         pi = db.get("price_overview")
                         if pi:
-                            p = api._price_from(pi); discount = pi.get("discount_percent", 0)
-                            if p and p > 0: price = p; break
-                    except Exception: continue
+                            p = api._price_from(pi)
+                            discount = pi.get("discount_percent", 0)
+                            if p and p > 0:
+                                price = p
+                                break
+                    except Exception:
+                        continue
             if price == 0 and not is_free:
                 spy = api._steamspy_price(appid)
-                if spy: price, is_free = spy
+                if spy:
+                    price, is_free = spy
             res = {"name": name, "price": round(price, 2), "is_free": is_free, "discount_percent": discount}
-            disk_cache_set(ck, res); return res
+            disk_cache_set(ck, res)
+            return res
+
         results = []
         with ThreadPoolExecutor(max_workers=5) as ex:
             for r in ex.map(fii, top):
-                if r: results.append(r)
+                if r:
+                    results.append(r)
         tr = sum(x["price"] for x in results if x["price"] > 0)
         results.sort(key=lambda x: (x["price"] == 0, -x["price"]))
         return JSONResponse({"count": len(items), "shown": len(results),
                               "items": results, "total_rub": round(tr, 2)})
-    except HTTPException: raise
+    except HTTPException:
+        raise
     except Exception as e:
-        log.exception("wishlist"); return JSONResponse(status_code=500, content={"error": str(e)})
+        log.exception("wishlist")
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/badges")
@@ -1484,16 +1899,21 @@ async def api_badges(request: Request):
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        if not sid: raise HTTPException(400, "steam_id обязателен")
+        if not sid:
+            raise HTTPException(400, "steam_id обязателен")
         b = await asyncio.to_thread(api.get_badges, sid) or {}
-        level = b.get("player_level", 0); xp = b.get("player_xp", 0)
-        xf = b.get("xp_needed_current_level", 0); xt = b.get("xp_needed_to_level_up", 0)
-        xin = max(0, xp - xf); xn = max(1, xt - xf)
+        level = b.get("player_level", 0)
+        xp = b.get("player_xp", 0)
+        xf = b.get("xp_needed_current_level", 0)
+        xt = b.get("xp_needed_to_level_up", 0)
+        xin = max(0, xp - xf)
+        xn = max(1, xt - xf)
         pct = round(xin / xn * 100, 1) if xn else 0
         badges = []
         for bd in b.get("badges", []) or []:
             bid = int(bd.get("badgeid", 0) or 0)
-            if bid <= 0: continue
+            if bid <= 0:
+                continue
             lvl = int(bd.get("level", 1) or 1)
             xp_b = int(bd.get("xp", 0) or 0)
             scarcity = int(bd.get("scarcity", 0) or 0)
@@ -1503,8 +1923,10 @@ async def api_badges(request: Request):
         return JSONResponse({"level": level, "xp": xp, "xp_in_level": xin, "xp_needed": xn,
                               "progress": pct, "badges_count": len(badges),
                               "total_xp": sum(b["xp"] for b in badges), "badges": badges[:40]})
-    except HTTPException: raise
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/cs2_stats")
@@ -1513,7 +1935,8 @@ async def api_cs2_stats(request: Request):
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         sm = api.get_user_stats(sid, 730)
-        if not sm: return JSONResponse({"games": []})
+        if not sm:
+            return JSONResponse({"games": []})
         fm = [("total_kills", "🔫 Убийств"), ("total_deaths", "💀 Смертей"),
               ("total_wins", "🏆 Побед"), ("total_matches_played", "🎮 Матчей"),
               ("total_damage_done", "💥 Урона"), ("total_headshot_kills", "🎯 Хедшотов"),
@@ -1524,16 +1947,24 @@ async def api_cs2_stats(request: Request):
               ("total_kills_knife", "🔪 Убийств ножом"), ("total_kills_taser", "⚡ Убийств тазером"),
               ("total_shots_fired", "🔫 Выстрелов сделано"), ("total_shots_hit", "🎯 Выстрелов в цель")]
         fields = [{"label": l, "value": sm[k]} for k, l in fm if k in sm]
-        k = sm.get("total_kills", 0); d = sm.get("total_deaths", 1) or 1
+        k = sm.get("total_kills", 0)
+        d = sm.get("total_deaths", 1) or 1
         hs = sm.get("total_headshot_kills", 0)
-        if k or d > 1: fields.append({"label": "⚡ K/D", "value": round(k / d, 2)})
-        if k: fields.append({"label": "🎯 HS %", "value": f"{round(hs / k * 100, 1)}%"})
-        sf = sm.get("total_shots_fired", 0); sh = sm.get("total_shots_hit", 0)
-        if sf and sh: fields.append({"label": "🎯 Точность", "value": f"{round(sh / sf * 100, 1)}%"})
-        m = sm.get("total_matches_played", 0); w = sm.get("total_wins", 0)
-        if m: fields.append({"label": "🏅 Winrate", "value": f"{round(w / m * 100, 1)}%"})
+        if k or d > 1:
+            fields.append({"label": "⚡ K/D", "value": round(k / d, 2)})
+        if k:
+            fields.append({"label": "🎯 HS %", "value": f"{round(hs / k * 100, 1)}%"})
+        sf = sm.get("total_shots_fired", 0)
+        sh = sm.get("total_shots_hit", 0)
+        if sf and sh:
+            fields.append({"label": "🎯 Точность", "value": f"{round(sh / sf * 100, 1)}%"})
+        m = sm.get("total_matches_played", 0)
+        w = sm.get("total_wins", 0)
+        if m:
+            fields.append({"label": "🏅 Winrate", "value": f"{round(w / m * 100, 1)}%"})
         return JSONResponse({"games": [{"name": "CS2", "fields": fields}]})
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/rarity")
@@ -1541,25 +1972,36 @@ async def api_rarity(request: Request):
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        try: games, gc = await asyncio.to_thread(api.get_owned_games, sid)
+        try:
+            games, gc = await asyncio.to_thread(api.get_owned_games, sid)
         except Exception as e:
-            if _is_private_error(e): return private_response("Библиотека скрыта")
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта")
             raise
-        if not games: return JSONResponse({"score": 0, "percentile": 0, "rank": "Обычный",
-                                            "games": 0, "hours": 0, "achievements": 0, "platinums": 0})
+        if not games:
+            return JSONResponse({"score": 0, "percentile": 0, "rank": "Обычный",
+                                  "games": 0, "hours": 0, "achievements": 0, "platinums": 0})
         th = sum(g.get("playtime_forever", 0) for g in games) / 60
         scan = await asyncio.to_thread(scan_achievements_cached, sid, games, 100)
-        ta = scan["total_achievements"]; pl = len(scan["platinums"])
+        ta = scan["total_achievements"]
+        pl = len(scan["platinums"])
         sc = gc + th * 0.3 + ta * 0.5 + pl * 20
-        if sc < 100: p, r = 10, "🐣 Новичок"
-        elif sc < 500: p, r = 40, "🎮 Обычный"
-        elif sc < 1500: p, r = 70, "🔥 Активный"
-        elif sc < 5000: p, r = 90, "💪 Хардкор"
-        elif sc < 15000: p, r = 98, "🏆 Профи"
-        else: p, r = 99.9, "👑 Легенда Steam"
+        if sc < 100:
+            p, r = 10, "🐣 Новичок"
+        elif sc < 500:
+            p, r = 40, "🎮 Обычный"
+        elif sc < 1500:
+            p, r = 70, "🔥 Активный"
+        elif sc < 5000:
+            p, r = 90, "💪 Хардкор"
+        elif sc < 15000:
+            p, r = 98, "🏆 Профи"
+        else:
+            p, r = 99.9, "👑 Легенда Steam"
         return JSONResponse({"score": round(sc, 1), "percentile": p, "rank": r, "games": gc,
                               "hours": round(th, 1), "achievements": ta, "platinums": pl})
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/common_games")
@@ -1568,12 +2010,14 @@ async def api_common_games(request: Request):
         data = await request.json()
         sid1 = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         sid2 = await asyncio.to_thread(resolve_id, (data.get("steam_id2") or "").strip())
-        if not sid1 or not sid2: raise HTTPException(400, "Нужны оба SteamID")
+        if not sid1 or not sid2:
+            raise HTTPException(400, "Нужны оба SteamID")
         try:
             g1, _ = await asyncio.to_thread(api.get_owned_games, sid1)
             g2, _ = await asyncio.to_thread(api.get_owned_games, sid2)
         except Exception as e:
-            if _is_private_error(e): return private_response("Одна из библиотек скрыта")
+            if _is_private_error(e):
+                return private_response("Одна из библиотек скрыта")
             raise
         map2 = {g["appid"]: g for g in g2 if g.get("appid")}
         common = []
@@ -1587,8 +2031,10 @@ async def api_common_games(request: Request):
         common.sort(key=lambda x: x["hours_total"], reverse=True)
         return JSONResponse({"count": len(common), "items": common[:50],
                               "games_1": len(g1), "games_2": len(g2)})
-    except HTTPException: raise
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/genres")
@@ -1596,27 +2042,33 @@ async def api_genres(request: Request):
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
-        try: games, _ = await asyncio.to_thread(api.get_owned_games, sid)
+        try:
+            games, _ = await asyncio.to_thread(api.get_owned_games, sid)
         except Exception as e:
-            if _is_private_error(e): return private_response("Библиотека скрыта")
+            if _is_private_error(e):
+                return private_response("Библиотека скрыта")
             raise
-        if not games: return JSONResponse({"genres": []})
+        if not games:
+            return JSONResponse({"genres": []})
         top = sorted([g for g in games if g.get("playtime_forever", 0) > 0],
                      key=lambda g: g.get("playtime_forever", 0), reverse=True)[:100]
         appids = [g["appid"] for g in top if g.get("appid")]
         gmap = await asyncio.to_thread(api.get_genres, appids)
         counter = {}
         for g in top:
-            aid = g.get("appid"); genres = gmap.get(aid, [])
+            aid = g.get("appid")
+            genres = gmap.get(aid, [])
             hours = g.get("playtime_forever", 0) / 60
             for gen in genres:
                 counter.setdefault(gen, {"games": 0, "hours": 0.0})
-                counter[gen]["games"] += 1; counter[gen]["hours"] += hours
+                counter[gen]["games"] += 1
+                counter[gen]["hours"] += hours
         result = [{"genre": k, "games": v["games"], "hours": round(v["hours"], 1)}
                   for k, v in counter.items()]
         result.sort(key=lambda x: x["hours"], reverse=True)
         return JSONResponse({"genres": result[:15]})
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/history")
@@ -1627,11 +2079,14 @@ async def api_history(request: Request):
         rows = await asyncio.to_thread(lambda: db_query(
             "SELECT ts, games_count, hours, ach, plats FROM snapshots WHERE steam_id=? ORDER BY ts ASC LIMIT 90",
             (sid,), fetch=True))
-        if not rows: return JSONResponse({"snapshots": [], "diff": None, "hint": "История появится позже"})
-        latest = rows[-1]; week_ago = int(time.time()) - 7 * 86400
+        if not rows:
+            return JSONResponse({"snapshots": [], "diff": None, "hint": "История появится позже"})
+        latest = rows[-1]
+        week_ago = int(time.time()) - 7 * 86400
         prev = None
         for r in rows:
-            if r["ts"] <= week_ago: prev = r
+            if r["ts"] <= week_ago:
+                prev = r
         diff = None
         if prev:
             diff = {"games": (latest["games_count"] or 0) - (prev["games_count"] or 0),
@@ -1640,7 +2095,8 @@ async def api_history(request: Request):
                     "plats": (latest["plats"] or 0) - (prev["plats"] or 0),
                     "days": round((latest["ts"] - prev["ts"]) / 86400)}
         return JSONResponse({"snapshots": rows[-30:], "diff": diff})
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/export/csv")
@@ -1650,9 +2106,13 @@ async def api_export_csv(request: Request):
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         profile = await asyncio.to_thread(api.get_player_summary, sid)
         games, gc = await asyncio.to_thread(api.get_owned_games, sid)
-        buf = io.StringIO(); w = csv.writer(buf, delimiter=';')
-        w.writerow(["SteamID", sid]); w.writerow(["Ник", profile.get("personaname", "—")])
-        w.writerow(["Страна", profile.get("loccountrycode", "—")]); w.writerow(["Игр", gc]); w.writerow([])
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=';')
+        w.writerow(["SteamID", sid])
+        w.writerow(["Ник", profile.get("personaname", "—")])
+        w.writerow(["Страна", profile.get("loccountrycode", "—")])
+        w.writerow(["Игр", gc])
+        w.writerow([])
         w.writerow(["AppID", "Название", "Часов", "За 2 недели", "Последняя игра"])
         for g in sorted(games, key=lambda x: x.get("playtime_forever", 0), reverse=True):
             w.writerow([g.get("appid", ""), g.get("name", ""), round(g.get("playtime_forever", 0) / 60, 1),
@@ -1660,7 +2120,8 @@ async def api_export_csv(request: Request):
         content = buf.getvalue().encode("utf-8-sig")
         return Response(content=content, media_type="text/csv",
                         headers={"Content-Disposition": f"attachment; filename=steam_{sid}.csv"})
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/export/json")
@@ -1688,7 +2149,8 @@ async def api_export_json(request: Request):
         content = _json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
         return Response(content=content, media_type="application/json",
                         headers={"Content-Disposition": f"attachment; filename=steam_{sid}.json"})
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 @app.post("/api/compare_multi")
@@ -1696,14 +2158,19 @@ async def api_compare_multi(request: Request):
     try:
         data = await request.json()
         ids = data.get("steam_ids") or []
-        if len(ids) < 2: raise HTTPException(400, "Нужно 2+ SteamID")
+        if len(ids) < 2:
+            raise HTTPException(400, "Нужно 2+ SteamID")
         ids = ids[:5]
+
         def load(raw):
             try:
                 s = resolve_id(raw)
-                p = api.get_player_summary(s); b = api.get_player_bans(s)
-                try: g, c = api.get_owned_games(s)
-                except Exception: g, c = [], 0
+                p = api.get_player_summary(s)
+                b = api.get_player_bans(s)
+                try:
+                    g, c = api.get_owned_games(s)
+                except Exception:
+                    g, c = [], 0
                 h = round(sum(x.get("playtime_forever", 0) for x in g) / 60, 1)
                 h2 = round(sum(x.get("playtime_2weeks", 0) for x in g) / 60, 1)
                 return {"steam_id": s, "nickname": p.get("personaname", "—"),
@@ -1711,25 +2178,31 @@ async def api_compare_multi(request: Request):
                         "hours_2weeks": h2, "vac": b.get("VACBanned", False)}
             except Exception as e:
                 return {"error": str(e), "nickname": raw[:20], "games": 0, "hours": 0}
-        with ThreadPoolExecutor(max_workers=5) as ex: profiles = list(ex.map(load, ids))
+
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            profiles = list(ex.map(load, ids))
         valid = [p for p in profiles if "error" not in p]
         wg = max(valid, key=lambda p: p["games"]) if valid else None
         wh = max(valid, key=lambda p: p["hours"]) if valid else None
         return JSONResponse({"profiles": profiles,
                               "winner_games": wg["nickname"] if wg else None,
                               "winner_hours": wh["nickname"] if wh else None})
-    except HTTPException: raise
-    except Exception as e: return JSONResponse(status_code=500, content={"error": str(e)})
+    except HTTPException:
+        raise
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 
 async def main():
-    init_db(); _load_disk_cache()
+    init_db()
+    _load_disk_cache()
     asyncio.create_task(asyncio.to_thread(update_rates))
     config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(config)
     log.info(f"Порт {PORT}")
     await asyncio.gather(
-        start_bot(), server.serve(),
+        start_bot(),
+        server.serve(),
         monitor_subscriptions(),
         friend_watch_loop(),
         friend_library_loop(),
@@ -1739,6 +2212,9 @@ async def main():
         _disk_cache_saver(),
     )
 
+
 if __name__ == "__main__":
-    try: asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit): log.info("Остановлено")
+    try:
+        asyncio.run(main())
+    except (KeyboardInterrupt, SystemExit):
+        log.info("Остановлено")
