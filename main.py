@@ -1,8 +1,8 @@
 """
-Steam Mini App — v4.
-Фиксы: wishlist (ru→kz→us + cache v2), друзья (hint при приватности),
-достижения (скан всех игр + ретраи), Wrapped PNG (чёткий, DejaVu),
-инвентарь (3 ретрая + кэш 30 мин).
+Steam Mini App — v5.
+Фиксы: resolve_id (vanity + 17-значные ID), friend_summaries (fallback при 403),
+wishlist (ru→kz→us + cache v2), друзья (hint), достижения (все игры + ретраи),
+Wrapped PNG (чёткий), инвентарь (3 ретрая + кэш).
 """
 
 import asyncio
@@ -363,6 +363,9 @@ class SteamAPI:
                 return [], "Список друзей скрыт настройками приватности Steam"
             return [], "Не удалось загрузить список друзей"
 
+    # ---------------------------------------------------------
+    # ФИКС: при 403 на пачке — fallback по одному
+    # ---------------------------------------------------------
     def get_friend_summaries(self, steamids):
         if not steamids:
             return []
@@ -374,8 +377,15 @@ class SteamAPI:
                                  {"steamids": ",".join(chunk)})
                 result.extend(data.get("response", {}).get("players", []))
             except Exception as e:
-                log.warning(f"Friend batch error: {e}")
-            time.sleep(0.2)
+                log.warning(f"Friend batch ({len(chunk)} шт) упал: {e} — перехожу на поштучно")
+                for sid in chunk:
+                    try:
+                        d = self._get(f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/",
+                                      {"steamids": sid})
+                        result.extend(d.get("response", {}).get("players", []))
+                    except Exception:
+                        continue
+                    time.sleep(0.05)
         return result
 
     def get_player_achievements(self, steamid, appid, retries=2):
@@ -575,9 +585,6 @@ class SteamAPI:
 
         return out
 
-    # ---------------------------------------------------------
-    # ИНВЕНТАРЬ — фикс: 3 ретрая + кэш 30 мин
-    # ---------------------------------------------------------
     def get_inventory_items(self, steamid, appid=730, contextid=2):
         cache_key = f"inv_{steamid}_{appid}_{contextid}"
         cached = disk_cache_get(cache_key, 30 * 60)
@@ -657,15 +664,34 @@ class SteamAPI:
 api = SteamAPI(STEAM_API_KEY)
 
 
+# ============================================================
+# ФИКС: resolve_id — vanity + 17-значные ID
+# ============================================================
 def resolve_id(text: str) -> str:
-    text = text.strip()
+    text = (text or "").strip().rstrip("/")
+    if not text:
+        return text
+
+    # URL профиля
     if "steamcommunity.com" in text:
         if "/id/" in text:
             vanity = text.split("/id/")[-1].strip("/").split("/")[0]
-            return api.resolve_vanity(vanity)
+            try:
+                return api.resolve_vanity(vanity)
+            except Exception:
+                return vanity
         if "/profiles/" in text:
             return text.split("/profiles/")[-1].strip("/").split("/")[0]
-    return text
+
+    # уже 17-значный SteamID
+    if text.isdigit() and len(text) == 17:
+        return text
+
+    # пробуем как vanity-имя
+    try:
+        return api.resolve_vanity(text)
+    except Exception:
+        return text
 
 
 # ============================================================
@@ -1000,7 +1026,7 @@ async def api_unsubscribe(request: Request):
 
 
 # ============================================================
-# ПРОФИЛЬ
+# ПРОФИЛЬ — теперь с понятным сообщением при ошибке
 # ============================================================
 @app.post("/api/profile")
 async def api_profile(request: Request):
@@ -1010,7 +1036,15 @@ async def api_profile(request: Request):
         if not raw:
             raise HTTPException(status_code=400, detail="steam_id обязателен")
         steam_id = await asyncio.to_thread(resolve_id, raw)
-        profile = await asyncio.to_thread(api.get_player_summary, steam_id)
+        try:
+            profile = await asyncio.to_thread(api.get_player_summary, steam_id)
+        except Exception as e:
+            err = str(e).lower()
+            if "приватный" in err or "403" in err:
+                return JSONResponse({"error": "Профиль скрыт настройками приватности"},
+                                     status_code=403)
+            return JSONResponse({"error": "Профиль не найден. Проверь SteamID или ссылку"},
+                                 status_code=404)
         bans = await asyncio.to_thread(api.get_player_bans, steam_id)
         chat_id = get_chat_id(data.get("initData", ""))
         sub_vac = sub_ach = False
