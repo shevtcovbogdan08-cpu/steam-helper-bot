@@ -1,4 +1,4 @@
-"""Steam Mini App — v12. Финальная."""
+"""Steam Mini App — v13. Защита от фейковых библиотек + SteamSpy лимиты."""
 import asyncio, os, time, random, sqlite3, logging, threading, json as _json, csv, io
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -26,12 +26,26 @@ DISCOUNT_INTERVAL = int(os.getenv("DISCOUNT_INTERVAL", "21600"))
 REGIONS_ORDER = ["ru", "kz", "us"]
 DB_FILE = "steam_monitor.db"
 
+# ЛИМИТЫ ЗАЩИТЫ
+MAX_GAMES_PER_PROFILE = 2000       # если больше — обрезаем
+MAX_STEAMSPY_PER_BATCH = 500       # SteamSpy обрабатываем максимум 500 за раз
+MAX_ACH_SCAN = 1500                # скан достижений — макс 1500 игр
+
 if not BOT_TOKEN: raise ValueError("BOT_TOKEN missing")
 if not STEAM_API_KEY: raise ValueError("STEAM_API_KEY missing")
 if not WEBAPP_URL: raise ValueError("WEBAPP_URL missing")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("SteamMiniApp")
+
+
+def _limit_games(games: list, steam_id: str = "") -> list:
+    """Защита от фейковых библиотек — обрезаем до MAX_GAMES_PER_PROFILE."""
+    if not games: return games
+    if len(games) > MAX_GAMES_PER_PROFILE:
+        log.warning(f"⚠️ Подозрительная библиотека {steam_id}: {len(games)} игр — обрезаем до {MAX_GAMES_PER_PROFILE}")
+        return sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:MAX_GAMES_PER_PROFILE]
+    return games
 
 
 class StoreCircuitBreaker:
@@ -56,12 +70,14 @@ class StoreCircuitBreaker:
 
 _store_breaker = StoreCircuitBreaker(5, 15 * 60)
 
+
 class PrivateProfile(Exception): pass
 def _is_private_error(e):
     err = str(e).lower()
     return ("приватный" in err or "403" in err or "private" in err)
 def private_response(msg="Профиль скрыт настройками приватности Steam"):
     return JSONResponse({"error": msg, "private": True}, status_code=403)
+
 
 _session = requests.Session()
 _adapter = HTTPAdapter(pool_connections=64, pool_maxsize=64, max_retries=2)
@@ -112,6 +128,7 @@ async def _disk_cache_saver():
             os.replace(tmp, _DISK_CACHE_FILE)
         except Exception as e: log.warning(f"disk cache save: {e}")
 
+
 _db_lock = threading.Lock()
 
 def init_db():
@@ -145,7 +162,7 @@ def init_db():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_fw_steam ON friend_watch(steam_id)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_snap_steam ON snapshots(steam_id, ts)")
         conn.commit(); conn.close()
-        log.info("БД v12 готова")
+        log.info("БД v13 готова")
 
 def db_query(sql, params=(), fetch=False):
     with _db_lock:
@@ -153,6 +170,7 @@ def db_query(sql, params=(), fetch=False):
         cur = conn.cursor(); cur.execute(sql, params)
         result = [dict(r) for r in cur.fetchall()] if fetch else cur.lastrowid
         conn.commit(); conn.close(); return result
+
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -163,6 +181,7 @@ def get_random_headers():
     return {"User-Agent": random.choice(USER_AGENTS), "Accept": "application/json, text/plain, */*",
             "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
             "Referer": "https://store.steampowered.com/", "Origin": "https://store.steampowered.com"}
+
 
 _price_cache = {}; _PRICE_TTL = 86400
 _rates_cache = {"ts": 0, "usd_to_rub": 95.0, "kzt_to_rub": 0.20, "eur_to_rub": 100.0}
@@ -183,6 +202,7 @@ def update_rates():
     except Exception as e:
         log.warning(f"Ошибка курса: {e}"); _rates_cache["ts"] = now
 
+
 _FONT_PATHS_BOLD = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf"]
 _FONT_PATHS_REGULAR = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "DejaVuSans.ttf"]
 def _load_font(size, bold=False):
@@ -191,6 +211,7 @@ def _load_font(size, bold=False):
         try: return ImageFont.truetype(p, size)
         except Exception: continue
     return ImageFont.load_default()
+
 
 class SteamAPI:
     BASE = "https://api.steampowered.com"
@@ -245,7 +266,11 @@ class SteamAPI:
             "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1,
             "include_free_sub": 1, "skip_unvetted_apps": "false", "format": "json"})
         r = d.get("response", {})
-        return r.get("games", []), r.get("game_count", 0)
+        games = r.get("games", [])
+        gc = r.get("game_count", 0)
+        # защита от фейка
+        games = _limit_games(games, sid)
+        return games, gc
 
     def get_friend_list(self, sid):
         try:
@@ -328,8 +353,9 @@ class SteamAPI:
         cached = disk_cache_get(ck, _PRICE_TTL)
         if cached is not None: return cached
         try:
+            # ФИКС: timeout увеличен до 20
             r = _session.get(f"https://steamspy.com/api.php?request=appdetails&appid={appid}",
-                             timeout=10, headers=get_random_headers())
+                             timeout=20, headers=get_random_headers())
             if r.status_code != 200: return None
             d = r.json(); pc = d.get("price", 0)
             if pc and int(pc) > 0:
@@ -412,15 +438,20 @@ class SteamAPI:
                     for appid, (price, is_free) in got.items(): out[appid] = (price, is_free, cc)
                     if idx < len(chunks) - 1 and not _store_breaker.is_blocked(): time.sleep(1.0)
         still = [a for a in appids if a not in out]
+        # ФИКС: обрезка до 500 перед SteamSpy
+        if len(still) > MAX_STEAMSPY_PER_BATCH:
+            log.warning(f"SteamSpy лимит: было {len(still)}, обрезаю до {MAX_STEAMSPY_PER_BATCH}")
+            still = still[:MAX_STEAMSPY_PER_BATCH]
         if still:
-            log.info(f"SteamSpy: {len(still)} игр")
+            log.info(f"SteamSpy fallback: {len(still)} игр")
             def fetch_spy(appid):
                 try:
                     spy = self._steamspy_price(appid)
                     if spy: return appid, spy[0], spy[1]
                 except Exception: pass
                 return appid, 0.0, False
-            with ThreadPoolExecutor(max_workers=6) as ex:
+            # ФИКС: 3 потока вместо 6
+            with ThreadPoolExecutor(max_workers=3) as ex:
                 for appid, price, is_free in ex.map(fetch_spy, still):
                     out[appid] = (price, is_free, "steamspy")
                     _price_cache[appid] = (price, is_free, time.time())
@@ -514,19 +545,23 @@ def resolve_id(text: str) -> str:
 _scan_cache = {}; _SCAN_TTL = 6 * 3600
 
 def scan_achievements_cached(steam_id, games, max_games=None, force_all=True):
-    """Скан ВСЕХ игр для точных платин."""
     key = f"scan_v4_{steam_id}_{max_games or 'all'}"
     v = _scan_cache.get(key)
     if v and time.time() - v[0] < _SCAN_TTL: return v[1]
     dv = disk_cache_get(key, _SCAN_TTL)
     if dv is not None: _scan_cache[key] = (time.time(), dv); return dv
+    # защита
+    games = _limit_games(games, steam_id)
     all_games = [g for g in games if g.get("appid")]
-    # Сортируем: сначала с ачивками (сыгранные), потом все остальные
     played = sorted([g for g in all_games if g.get("playtime_forever", 0) > 0],
                     key=lambda g: g.get("playtime_forever", 0), reverse=True)
     unplayed = [g for g in all_games if g.get("playtime_forever", 0) == 0]
     if max_games: played = played[:max_games]
     to_scan = played + unplayed
+    # ФИКС: общий лимит на скан
+    if len(to_scan) > MAX_ACH_SCAN:
+        log.warning(f"Скан достижений: {len(to_scan)} → {MAX_ACH_SCAN} (лимит)")
+        to_scan = to_scan[:MAX_ACH_SCAN]
     result = {"platinums": [], "rare": [], "total_achievements": 0, "per_game": {}, "scanned_games": 0, "failed_games": 0}
     def process(g):
         appid = g["appid"]
@@ -552,7 +587,7 @@ def scan_achievements_cached(steam_id, games, max_games=None, force_all=True):
                     "achieved": achieved, "total": total, "is_platinum": is_plat,
                     "rare": rare_local, "percent": round(achieved / total * 100, 1) if total else 0.0}
         except Exception: return None
-    with ThreadPoolExecutor(max_workers=40) as ex:
+    with ThreadPoolExecutor(max_workers=32) as ex:
         for r in ex.map(process, to_scan):
             if not r: result["failed_games"] += 1; continue
             if r.get("_skip"): continue
@@ -1016,7 +1051,8 @@ async def health():
             "unblock_in": _store_breaker.remaining(),
             "subs": len(db_query("SELECT 1 FROM subscriptions", fetch=True)),
             "friend_watch": len(db_query("SELECT 1 FROM friend_watch", fetch=True)),
-            "snapshots": len(db_query("SELECT 1 FROM snapshots", fetch=True))}
+            "snapshots": len(db_query("SELECT 1 FROM snapshots", fetch=True)),
+            "limits": {"max_games": MAX_GAMES_PER_PROFILE, "max_steamspy": MAX_STEAMSPY_PER_BATCH, "max_scan": MAX_ACH_SCAN}}
 
 @app.post("/api/subscribe")
 async def api_subscribe(request: Request):
@@ -1112,7 +1148,6 @@ async def api_profile(request: Request):
             return JSONResponse({"error": "Профиль не найден"}, status_code=404)
         bans = await asyncio.to_thread(api.get_player_bans, sid)
 
-        # === ГРУЗИМ ИГРЫ СРАЗУ для точных цифр ===
         games_count = 0; hours_total = 0.0; hours_2weeks = 0.0
         try:
             games, gc = await asyncio.to_thread(api.get_owned_games, sid)
@@ -1127,12 +1162,11 @@ async def api_profile(request: Request):
             for s in await asyncio.to_thread(lambda: db_query("SELECT * FROM subscriptions WHERE chat_id=?", (cid,), fetch=True)):
                 if s["steam_id"] == sid: sv = bool(s["watch_vac"]); sa = bool(s["watch_ach"]); break
 
-        # Точный онлайн-статус: если personastate=0, но недавно был в сети — считаем онлайн
         personastate = profile.get("personastate", 0)
         lastlogoff = profile.get("lastlogoff", 0)
         game_info = profile.get("gameextrainfo", "")
         if personastate == 0 and lastlogoff and (time.time() - lastlogoff) < 300:
-            personastate = 1  # был в сети <5 мин назад
+            personastate = 1
 
         return JSONResponse({
             "steam_id": sid, "nickname": profile.get("personaname", "—"),
@@ -1434,14 +1468,8 @@ async def api_badges(request: Request):
             lvl = int(bd.get("level", 1) or 1)
             xp_b = int(bd.get("xp", 0) or 0)
             scarcity = int(bd.get("scarcity", 0) or 0)
-            # tier по уровню — цвет плитки
             tier = "grey" if lvl <= 1 else "green" if lvl <= 2 else "blue" if lvl <= 3 else "purple" if lvl <= 4 else "gold"
-            # Для значков Steam-игр попробуем картинку игры
-            icon_url = ""
-            if bid > 100000:  # appid-based badge
-                icon_url = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{bid}/capsule_sm_120.jpg"
-            badges.append({"badgeid": bid, "level": lvl, "xp": xp_b, "scarcity": scarcity,
-                           "tier": tier, "icon": icon_url})
+            badges.append({"badgeid": bid, "level": lvl, "xp": xp_b, "scarcity": scarcity, "tier": tier})
         badges.sort(key=lambda x: (x["xp"], x["level"]), reverse=True)
         return JSONResponse({"level": level, "xp": xp, "xp_in_level": xin, "xp_needed": xn,
                               "progress": pct, "badges_count": len(badges),
@@ -1660,7 +1688,7 @@ async def main():
     asyncio.create_task(asyncio.to_thread(update_rates))
     config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(config)
-    log.info(f"Порт {PORT}")
+    log.info(f"Порт {PORT} | Лимиты: games<={MAX_GAMES_PER_PROFILE}, steamspy<={MAX_STEAMSPY_PER_BATCH}, scan<={MAX_ACH_SCAN}")
     await asyncio.gather(
         start_bot(), server.serve(),
         monitor_subscriptions(),
