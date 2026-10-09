@@ -1,4 +1,4 @@
-"""Steam Mini App — v14. Фикс: HTML-теги в текстах команд."""
+"""Steam Mini App — v15. Финальный фикс HTML-тегов в командах."""
 import asyncio, os, time, random, sqlite3, logging, threading, json as _json, csv, io
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -41,7 +41,7 @@ log = logging.getLogger("SteamMiniApp")
 def _limit_games(games: list, steam_id: str = "") -> list:
     if not games: return games
     if len(games) > MAX_GAMES_PER_PROFILE:
-        log.warning(f"⚠️ Подозрительная библиотека {steam_id}: {len(games)} игр — обрезаем до {MAX_GAMES_PER_PROFILE}")
+        log.warning(f"⚠️ Библиотека {steam_id}: {len(games)} игр — обрезаю до {MAX_GAMES_PER_PROFILE}")
         return sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:MAX_GAMES_PER_PROFILE]
     return games
 
@@ -94,9 +94,8 @@ def _load_disk_cache():
             if os.path.exists(_DISK_CACHE_FILE):
                 with open(_DISK_CACHE_FILE, "r", encoding="utf-8") as f:
                     _disk_cache = _json.load(f)
-                log.info(f"Диск-кэш: {len(_disk_cache)} записей")
         except Exception as e:
-            log.warning(f"disk cache load: {e}"); _disk_cache = {}
+            log.warning(f"disk cache: {e}"); _disk_cache = {}
         _disk_loaded = True
 
 def disk_cache_get(key, ttl):
@@ -124,7 +123,7 @@ async def _disk_cache_saver():
             with open(tmp, "w", encoding="utf-8") as f:
                 _json.dump(snapshot, f, ensure_ascii=False)
             os.replace(tmp, _DISK_CACHE_FILE)
-        except Exception as e: log.warning(f"disk cache save: {e}")
+        except Exception as e: log.warning(f"cache save: {e}")
 
 
 _db_lock = threading.Lock()
@@ -157,10 +156,8 @@ def init_db():
         cur.execute("""CREATE TABLE IF NOT EXISTS user_settings (
             chat_id INTEGER PRIMARY KEY, digest INTEGER DEFAULT 0, created_at INTEGER)""")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_steam_id ON subscriptions(steam_id)")
-        cur.execute("CREATE INDEX IF NOT EXISTS idx_fw_steam ON friend_watch(steam_id)")
-        cur.execute("CREATE INDEX IF NOT EXISTS idx_snap_steam ON snapshots(steam_id, ts)")
         conn.commit(); conn.close()
-        log.info("БД v14 готова")
+        log.info("БД v15 готова")
 
 def db_query(sql, params=(), fetch=False):
     with _db_lock:
@@ -198,14 +195,14 @@ def update_rates():
             _rates_cache["kzt_to_rub"] = d2["rates"].get("RUB", 0.20)
         _rates_cache["ts"] = now
     except Exception as e:
-        log.warning(f"Ошибка курса: {e}"); _rates_cache["ts"] = now
+        log.warning(f"rates: {e}"); _rates_cache["ts"] = now
 
 
-_FONT_PATHS_BOLD = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf"]
-_FONT_PATHS_REGULAR = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "DejaVuSans.ttf"]
+_FONT_BOLD = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf"]
+_FONT_REG = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "DejaVuSans.ttf"]
 def _load_font(size, bold=False):
     from PIL import ImageFont
-    for p in (_FONT_PATHS_BOLD if bold else _FONT_PATHS_REGULAR):
+    for p in (_FONT_BOLD if bold else _FONT_REG):
         try: return ImageFont.truetype(p, size)
         except Exception: continue
     return ImageFont.load_default()
@@ -264,10 +261,7 @@ class SteamAPI:
             "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1,
             "include_free_sub": 1, "skip_unvetted_apps": "false", "format": "json"})
         r = d.get("response", {})
-        games = r.get("games", [])
-        gc = r.get("game_count", 0)
-        games = _limit_games(games, sid)
-        return games, gc
+        return _limit_games(r.get("games", []), sid), r.get("game_count", 0)
 
     def get_friend_list(self, sid):
         try:
@@ -435,7 +429,7 @@ class SteamAPI:
                     if idx < len(chunks) - 1 and not _store_breaker.is_blocked(): time.sleep(1.0)
         still = [a for a in appids if a not in out]
         if len(still) > MAX_STEAMSPY_PER_BATCH:
-            log.warning(f"SteamSpy лимит: было {len(still)}, обрезаю до {MAX_STEAMSPY_PER_BATCH}")
+            log.warning(f"SteamSpy лимит: {len(still)} → {MAX_STEAMSPY_PER_BATCH}")
             still = still[:MAX_STEAMSPY_PER_BATCH]
         if still:
             log.info(f"SteamSpy fallback: {len(still)} игр")
@@ -552,7 +546,7 @@ def scan_achievements_cached(steam_id, games, max_games=None, force_all=True):
     if max_games: played = played[:max_games]
     to_scan = played + unplayed
     if len(to_scan) > MAX_ACH_SCAN:
-        log.warning(f"Скан достижений: {len(to_scan)} → {MAX_ACH_SCAN} (лимит)")
+        log.warning(f"Скан: {len(to_scan)} → {MAX_ACH_SCAN}")
         to_scan = to_scan[:MAX_ACH_SCAN]
     result = {"platinums": [], "rare": [], "total_achievements": 0, "per_game": {}, "scanned_games": 0, "failed_games": 0}
     def process(g):
@@ -622,7 +616,8 @@ async def cmd_start(message: Message):
         "/price [id] — цена библиотеки\n"
         "/find [ник] — найти игрока\n"
         "/settings — настройки\n"
-        "/digest_on, /digest_off — дайджест\n"
+        "/digest_on — вкл дайджест\n"
+        "/digest_off — выкл дайджест\n"
         "/stop — удалить все подписки",
         reply_markup=kb_webapp())
 
@@ -639,10 +634,11 @@ async def cmd_help(message: Message):
         "/my_watch — подписки\n"
         "/stats — статистика\n"
         "/top_games [id] — топ игр\n"
-        "/price [id] — стоимость библиотеки\n"
+        "/price [id] — стоимость\n"
         "/find [ник] — поиск\n"
         "/settings — настройки\n"
-        "/digest_on, /digest_off — дайджест\n"
+        "/digest_on — вкл дайджест\n"
+        "/digest_off — выкл дайджест\n"
         "/stop — удалить все",
         reply_markup=kb_webapp())
 
@@ -654,8 +650,8 @@ async def cmd_stats(message: Message):
     d = "вкл ✅" if (digs and digs[0]["digest"]) else "выкл ❌"
     await message.answer(
         f"📊 <b>Твоя статистика</b>\n\n"
-        f"🔔 Подписок на профили: <b>{subs[0]['c'] if subs else 0}</b>\n"
-        f"👥 Подписок на друзей: <b>{fw[0]['c'] if fw else 0}</b>\n"
+        f"🔔 Профилей: <b>{subs[0]['c'] if subs else 0}</b>\n"
+        f"👥 Друзей: <b>{fw[0]['c'] if fw else 0}</b>\n"
         f"📬 Дайджест: <b>{d}</b>",
         reply_markup=kb_webapp())
 
@@ -691,7 +687,7 @@ async def cmd_top_games(message: Message):
     if len(args) < 2:
         await message.answer(
             "Использование: <code>/top_games 7656119...</code>\n"
-            "Или ссылку на Steam-профиль.",
+            "Или ссылку на Steam.",
             reply_markup=kb_webapp())
         return
     await message.answer("⏳ Загружаю...")
@@ -699,8 +695,7 @@ async def cmd_top_games(message: Message):
         sid = await asyncio.to_thread(resolve_id, args[1])
         games, gc = await asyncio.to_thread(api.get_owned_games, sid)
         if not games:
-            await message.answer("Библиотека пуста или скрыта")
-            return
+            await message.answer("Библиотека пуста или скрыта"); return
         top = sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:10]
         th = sum(g.get("playtime_forever", 0) for g in games) / 60
         text = f"🎮 <b>Топ-10 игр</b>\n\nВсего: {gc} игр • {int(th)} ч\n\n"
@@ -715,17 +710,14 @@ async def cmd_top_games(message: Message):
 async def cmd_price(message: Message):
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
-        await message.answer(
-            "Использование: <code>/price 7656119...</code>",
-            reply_markup=kb_webapp())
+        await message.answer("Использование: <code>/price 7656119...</code>", reply_markup=kb_webapp())
         return
-    await message.answer("⏳ Считаю стоимость (может занять 30 сек)...")
+    await message.answer("⏳ Считаю (может занять 30 сек)...")
     try:
         sid = await asyncio.to_thread(resolve_id, args[1])
         games, _ = await asyncio.to_thread(api.get_owned_games, sid)
         if not games:
-            await message.answer("Библиотека пуста или скрыта")
-            return
+            await message.answer("Библиотека пуста или скрыта"); return
         appids = [g["appid"] for g in games if g.get("appid")]
         prices = await asyncio.to_thread(api.get_game_prices_batch, appids)
         total = 0.0; pr = fr = un = 0
@@ -750,9 +742,7 @@ async def cmd_price(message: Message):
 async def cmd_find(message: Message):
     args = message.text.split(maxsplit=1)
     if len(args) < 2:
-        await message.answer(
-            "Использование: <code>/find username</code>",
-            reply_markup=kb_webapp())
+        await message.answer("Использование: <code>/find username</code>", reply_markup=kb_webapp())
         return
     try:
         sid = await asyncio.to_thread(api.resolve_vanity, args[1])
@@ -849,7 +839,7 @@ async def monitor_subscriptions():
                                  (vac_now, ac if ac is not None else s["last_achievements"], gc, int(time.time()), s["nickname"], s["id"]))
                 except Exception as e: log.warning(f"Monitor {steam_id}: {e}")
         except Exception as e:
-            log.error(f"Monitor loop: {e}"); await asyncio.sleep(60)
+            log.error(f"Monitor: {e}"); await asyncio.sleep(60)
 
 
 async def friend_watch_loop():
@@ -894,7 +884,7 @@ async def friend_watch_loop():
                                     personastate=excluded.personastate, game=excluded.game, updated_at=excluded.updated_at
                             """, (cid, owner_sid, fid, new_state, new_game, int(time.time()))))
                 except Exception as e: log.warning(f"FW {owner_sid}: {e}")
-        except Exception as e: log.error(f"FW loop: {e}")
+        except Exception as e: log.error(f"FW: {e}")
         await asyncio.sleep(FAST_INTERVAL)
 
 
@@ -947,7 +937,7 @@ async def friend_library_loop():
                                     games_count=excluded.games_count, ach_count=excluded.ach_count, updated_at=excluded.updated_at
                             """, (cid, owner_sid, fid, gc, ac or 0, int(time.time()))))
                 except Exception as e: log.warning(f"FL {owner_sid}: {e}")
-        except Exception as e: log.error(f"FL loop: {e}")
+        except Exception as e: log.error(f"FL: {e}")
         await asyncio.sleep(SLOW_INTERVAL)
 
 
@@ -1089,7 +1079,6 @@ async def health():
             "unblock_in": _store_breaker.remaining(),
             "subs": len(db_query("SELECT 1 FROM subscriptions", fetch=True)),
             "friend_watch": len(db_query("SELECT 1 FROM friend_watch", fetch=True)),
-            "snapshots": len(db_query("SELECT 1 FROM snapshots", fetch=True)),
             "limits": {"max_games": MAX_GAMES_PER_PROFILE, "max_steamspy": MAX_STEAMSPY_PER_BATCH, "max_scan": MAX_ACH_SCAN}}
 
 @app.post("/api/subscribe")
@@ -1202,7 +1191,6 @@ async def api_profile(request: Request):
 
         personastate = profile.get("personastate", 0)
         lastlogoff = profile.get("lastlogoff", 0)
-        game_info = profile.get("gameextrainfo", "")
         if personastate == 0 and lastlogoff and (time.time() - lastlogoff) < 300:
             personastate = 1
 
@@ -1216,7 +1204,7 @@ async def api_profile(request: Request):
             "watch_vac": sv, "watch_ach": sa,
             "timecreated": profile.get("timecreated", 0),
             "status": personastate,
-            "game_extrainfo": game_info,
+            "game_extrainfo": profile.get("gameextrainfo", ""),
             "games_count": games_count,
             "hours_total": round(hours_total, 1),
             "hours_2weeks": round(hours_2weeks, 1),
@@ -1376,7 +1364,7 @@ async def api_prices(request: Request):
             else: un += 1
         hint = None
         if _store_breaker.is_blocked() and pr > 0:
-            hint = "Store API временно недоступен — SteamSpy"
+            hint = "Store API недоступен — SteamSpy"
         return JSONResponse({"total_rub": round(total, 2), "priced": pr, "free": fr, "unavailable": un,
                               "checked": len(appids), "hint": hint})
     except Exception as e:
@@ -1726,7 +1714,7 @@ async def main():
     asyncio.create_task(asyncio.to_thread(update_rates))
     config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(config)
-    log.info(f"Порт {PORT} | Лимиты: games<={MAX_GAMES_PER_PROFILE}, steamspy<={MAX_STEAMSPY_PER_BATCH}, scan<={MAX_ACH_SCAN}")
+    log.info(f"Порт {PORT}")
     await asyncio.gather(
         start_bot(), server.serve(),
         monitor_subscriptions(),
