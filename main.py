@@ -1,4 +1,4 @@
-"""Steam Mini App — финал."""
+"""Steam Mini App."""
 import asyncio, os, time, random, sqlite3, logging, threading, json as _json, csv, io
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -600,58 +600,38 @@ def kb_webapp():
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="🚀 Открыть", web_app=WebAppInfo(url=WEBAPP_URL))]])
 
-
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
     await message.answer(
         "👋 <b>Steam Stats</b>\n\n"
         "Статистика любого профиля Steam.\n\n"
         "🔔 Присылаю:\n"
-        "• 🛡 VAC-баны\n"
-        "• 🏆 Достижения\n"
+        "• 🛡 VAC-баны\n• 🏆 Достижения\n"
         "• 🎮 Друзья: онлайн/покупки/ачивки\n"
-        "• 💰 Скидки wishlist\n"
-        "• 📬 Дайджест в 10:00\n\n"
-        "📋 Команды:\n"
-        "/help — помощь\n"
-        "/my_watch — подписки\n"
-        "/stats — сколько подписок\n"
-        "/top_games [id] — топ-10 игр\n"
-        "/price [id] — цена библиотеки\n"
-        "/find [ник] — найти игрока\n"
+        "• 💰 Скидки wishlist\n• 📬 Дайджест в 10:00\n\n"
+        "📋 Команды:\n/help — помощь\n/my_watch — подписки\n"
+        "/stats — сколько подписок\n/top_games [id] — топ-10 игр\n"
+        "/price [id] — цена библиотеки\n/find [ник] — найти игрока\n"
         "/settings — настройки",
         reply_markup=kb_webapp())
-
 
 @dp.message(Command("help"))
 async def cmd_help(message: Message):
     await message.answer(
         "📖 <b>Помощь</b>\n\n"
-        "<b>Как подписаться:</b>\n"
-        "1. Открой Mini App\n"
-        "2. Найди профиль\n"
-        "3. Нажми 🛡 VAC и 🏆 Достижения\n"
-        "4. Для друзей — кнопки 🟢🎮🏆\n\n"
-        "<b>Команды:</b>\n"
-        "/my_watch — подписки\n"
-        "/stats — статистика\n"
-        "/top_games [id] — топ игр\n"
-        "/price [id] — стоимость\n"
-        "/find [ник] — поиск\n"
-        "/digest_on — вкл дайджест\n"
-        "/digest_off — выкл дайджест\n"
-        "/stop — удалить все",
+        "<b>Как подписаться:</b>\n1. Открой Mini App\n2. Найди профиль\n"
+        "3. Нажми 🛡 VAC и 🏆 Достижения\n4. Для друзей — кнопки 🟢🎮🏆\n\n"
+        "<b>Команды:</b>\n/my_watch — подписки\n/stats — статистика\n"
+        "/top_games [id] — топ игр\n/price [id] — стоимость\n"
+        "/find [ник] — поиск\n/digest_on — вкл дайджест\n"
+        "/digest_off — выкл дайджест\n/stop — удалить все",
         reply_markup=kb_webapp())
-
 
 @dp.message(Command("stats"))
 async def cmd_stats(message: Message):
-    subs = db_query("SELECT COUNT(*) as c FROM subscriptions WHERE chat_id=?",
-                    (message.chat.id,), fetch=True)
-    fw = db_query("SELECT COUNT(*) as c FROM friend_watch WHERE chat_id=?",
-                  (message.chat.id,), fetch=True)
-    digs = db_query("SELECT digest FROM user_settings WHERE chat_id=?",
-                    (message.chat.id,), fetch=True)
+    subs = db_query("SELECT COUNT(*) as c FROM subscriptions WHERE chat_id=?", (message.chat.id,), fetch=True)
+    fw = db_query("SELECT COUNT(*) as c FROM friend_watch WHERE chat_id=?", (message.chat.id,), fetch=True)
+    digs = db_query("SELECT digest FROM user_settings WHERE chat_id=?", (message.chat.id,), fetch=True)
     d = "вкл ✅" if (digs and digs[0]["digest"]) else "выкл ❌"
     await message.answer(
         f"📊 <b>Твоя статистика</b>\n\n"
@@ -659,7 +639,6 @@ async def cmd_stats(message: Message):
         f"👥 Друзей: <b>{fw[0]['c'] if fw else 0}</b>\n"
         f"📬 Дайджест: <b>{d}</b>",
         reply_markup=kb_webapp())
-
 
 @dp.message(Command("my_watch"))
 async def cmd_my_watch(message: Message):
@@ -686,7 +665,6 @@ async def cmd_my_watch(message: Message):
             text += f"• <b>{f['nickname']}</b> — {' '.join(marks) or '—'}\n"
     await message.answer(text, reply_markup=kb_webapp())
 
-
 @dp.message(Command("top_games"))
 async def cmd_top_games(message: Message):
     args = message.text.split(maxsplit=1)
@@ -706,7 +684,6 @@ async def cmd_top_games(message: Message):
             text += f"{i}. {g.get('name', '—')} — <b>{h:.1f} ч</b>\n"
         await message.answer(text, reply_markup=kb_webapp())
     except Exception as e: await message.answer(f"❌ {e}")
-
 
 @dp.message(Command("price"))
 async def cmd_price(message: Message):
@@ -731,13 +708,10 @@ async def cmd_price(message: Message):
         await message.answer(
             f"💰 <b>Стоимость библиотеки</b>\n\n"
             f"💵 Итого: <b>{total_str} ₽</b>\n\n"
-            f"📊 Проверено: {len(appids)}\n"
-            f"✅ Платных: {pr}\n"
-            f"🆓 Бесплатных: {fr}\n"
-            f"❓ Неизвестно: {un}",
+            f"📊 Проверено: {len(appids)}\n✅ Платных: {pr}\n"
+            f"🆓 Бесплатных: {fr}\n❓ Неизвестно: {un}",
             reply_markup=kb_webapp())
     except Exception as e: await message.answer(f"❌ {e}")
-
 
 @dp.message(Command("find"))
 async def cmd_find(message: Message):
@@ -754,14 +728,12 @@ async def cmd_find(message: Message):
             reply_markup=kb_webapp())
     except Exception: await message.answer("❌ Не найден")
 
-
 @dp.message(Command("settings"))
 async def cmd_settings(message: Message):
     row = db_query("SELECT digest FROM user_settings WHERE chat_id=?", (message.chat.id,), fetch=True)
     d = "вкл ✅" if (row and row[0]["digest"]) else "выкл ❌"
     await message.answer(f"⚙️ Дайджест: <b>{d}</b>\n\n/digest_on или /digest_off",
                           reply_markup=kb_webapp())
-
 
 @dp.message(Command("digest_on"))
 async def cmd_digest_on(message: Message):
@@ -770,7 +742,6 @@ async def cmd_digest_on(message: Message):
              (message.chat.id, int(time.time())))
     await message.answer("✅ Дайджест включён")
 
-
 @dp.message(Command("digest_off"))
 async def cmd_digest_off(message: Message):
     db_query("""INSERT INTO user_settings (chat_id, digest, created_at) VALUES (?, 0, ?)
@@ -778,14 +749,12 @@ async def cmd_digest_off(message: Message):
              (message.chat.id, int(time.time())))
     await message.answer("❌ Дайджест выключен")
 
-
 @dp.message(Command("stop"))
 async def cmd_stop(message: Message):
     db_query("DELETE FROM subscriptions WHERE chat_id=?", (message.chat.id,))
     db_query("DELETE FROM friend_watch WHERE chat_id=?", (message.chat.id,))
     db_query("DELETE FROM friend_state WHERE chat_id=?", (message.chat.id,))
     await message.answer("🗑 Удалено", reply_markup=kb_webapp())
-
 
 async def start_bot():
     try: await bot.delete_webhook(drop_pending_updates=True)
@@ -1147,8 +1116,7 @@ async def api_friend_watch(request: Request):
     try:
         data = await request.json()
         init_data = data.get("initData", ""); raw = (data.get("steam_id") or "").strip()
-        wo = bool(data.get("watch_online", True))
-        wg = bool(data.get("watch_games", True))
+        wo = bool(data.get("watch_online", True)); wg = bool(data.get("watch_games", True))
         wa = bool(data.get("watch_ach", True))
         cid = get_chat_id(init_data)
         if not cid: raise HTTPException(400, "Нет Telegram user")
@@ -1331,11 +1299,13 @@ async def api_goals(request: Request):
                               "target": 7, "unit": "из 7 (за 2 недели)", "hint": "Играй в 7+ игр"})
         ld = await asyncio.to_thread(api.get_badges, sid)
         if ld:
-            cl = ld["player_level"]; xc = ld["player_xp"]; xf = ld["xp_needed_current_level"]; xt = ld["xp_needed_to_level_up"]
+            cl = ld["player_level"]; xc = ld["player_xp"]
+            xf = ld["xp_needed_current_level"]; xt = ld["xp_needed_to_level_up"]
             xin = xc - xf; xn = xt - xf
             pct = round(xin / xn * 100, 1) if xn > 0 else 0
-            goals.append({"icon": "🎖️", "title": f"Уровень Steam: {cl}", "current": xin, "target": xn,
-                          "unit": f"XP (осталось {xt - xc})", "hint": f"Прогресс: {pct}%"})
+            goals.append({"icon": "🎖️", "title": f"Уровень Steam: {cl}", "current": xin,
+                          "target": xn, "unit": f"XP (осталось {xt - xc})",
+                          "hint": f"Прогресс: {pct}%"})
         scan = await asyncio.to_thread(scan_achievements_cached, sid, games, 100)
         high = []
         for g in scan["per_game"].values():
@@ -1657,8 +1627,7 @@ async def api_history(request: Request):
         rows = await asyncio.to_thread(lambda: db_query(
             "SELECT ts, games_count, hours, ach, plats FROM snapshots WHERE steam_id=? ORDER BY ts ASC LIMIT 90",
             (sid,), fetch=True))
-        if not rows:
-            return JSONResponse({"snapshots": [], "diff": None, "hint": "История появится позже"})
+        if not rows: return JSONResponse({"snapshots": [], "diff": None, "hint": "История появится позже"})
         latest = rows[-1]; week_ago = int(time.time()) - 7 * 86400
         prev = None
         for r in rows:
@@ -1682,16 +1651,12 @@ async def api_export_csv(request: Request):
         profile = await asyncio.to_thread(api.get_player_summary, sid)
         games, gc = await asyncio.to_thread(api.get_owned_games, sid)
         buf = io.StringIO(); w = csv.writer(buf, delimiter=';')
-        w.writerow(["SteamID", sid])
-        w.writerow(["Ник", profile.get("personaname", "—")])
-        w.writerow(["Страна", profile.get("loccountrycode", "—")])
-        w.writerow(["Игр", gc]); w.writerow([])
+        w.writerow(["SteamID", sid]); w.writerow(["Ник", profile.get("personaname", "—")])
+        w.writerow(["Страна", profile.get("loccountrycode", "—")]); w.writerow(["Игр", gc]); w.writerow([])
         w.writerow(["AppID", "Название", "Часов", "За 2 недели", "Последняя игра"])
         for g in sorted(games, key=lambda x: x.get("playtime_forever", 0), reverse=True):
-            w.writerow([g.get("appid", ""), g.get("name", ""),
-                        round(g.get("playtime_forever", 0) / 60, 1),
-                        round(g.get("playtime_2weeks", 0) / 60, 1),
-                        g.get("rtime_last_played", "")])
+            w.writerow([g.get("appid", ""), g.get("name", ""), round(g.get("playtime_forever", 0) / 60, 1),
+                        round(g.get("playtime_2weeks", 0) / 60, 1), g.get("rtime_last_played", "")])
         content = buf.getvalue().encode("utf-8-sig")
         return Response(content=content, media_type="text/csv",
                         headers={"Content-Disposition": f"attachment; filename=steam_{sid}.csv"})
