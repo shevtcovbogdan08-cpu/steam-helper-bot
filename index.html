@@ -801,7 +801,6 @@ function showToast(msg, type = 'info', duration = 3000) {
 
 function debounce(fn, ms = 300) { let t; return function(...a) { clearTimeout(t); t = setTimeout(() => fn.apply(this, a), ms); }; }
 
-// ⚡ Лоадеры стартуют сразу (не по скроллу) — фикс для скорости
 const lazyLoaders = new Map();
 function registerLazy(id, loader) {
   const c = document.getElementById(id); if (!c) return;
@@ -908,7 +907,6 @@ function applyTgTheme() {
 if (tg?.onEvent) tg.onEvent('themeChanged', applyTgTheme);
 if (SETTINGS.tgTheme) applyTgTheme();
 
-/* ============ BULLETPROOF TAP (только click) ============ */
 function bindTap(el, fn) {
   if (!el) return;
   el.addEventListener('click', function(e) {
@@ -917,7 +915,6 @@ function bindTap(el, fn) {
   });
 }
 
-/* ============ THEME PICKER ============ */
 const themeMenu = document.getElementById('theme-menu');
 const _themeBtn = document.getElementById('theme-picker');
 let _themeOpenedAt = 0;
@@ -967,7 +964,6 @@ bindTap(document.getElementById('theme-toggle'), () => {
   withViewTransition(() => applyTheme(next));
 });
 
-/* ============ SETTINGS MODAL ============ */
 const settingsModal = document.getElementById('settings-modal');
 const _settingsBtn = document.getElementById('settings-btn');
 let _settingsOpenedAt = 0;
@@ -1219,10 +1215,73 @@ function setStatNow(el, value, suffix = '') {
   el.textContent = (typeof value === 'number' ? value.toLocaleString('ru') : value) + suffix;
 }
 
+/* ============ ✅ FIXED callApi (Bothost null-prefix) ============ */
 async function callApi(ep, body) {
-  const r = await fetch(ep, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-  const d = await r.json();
-  if (!r.ok) throw new Error(d.error || d.detail || 'Ошибка');
+  const r = await fetch(ep, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)
+  });
+
+  const raw = await r.text();
+
+  let d = null;
+  let parsed = false;
+
+  // 1) Прямой парс
+  try {
+    d = JSON.parse(raw);
+    parsed = true;
+  } catch (e) {
+    // 2) Убираем BOM и null-префикс от Bothost
+    const cleaned = raw.replace(/^\uFEFF/, '').replace(/^null\s*/, '').trim();
+    if (cleaned && cleaned !== raw) {
+      try {
+        d = JSON.parse(cleaned);
+        parsed = true;
+        console.warn('[API] Fixed null-prefix in', ep);
+      } catch (e2) {}
+    }
+
+    // 3) Fallback: вырезаем первый { ... } или [ ... ]
+    if (!parsed) {
+      const src = cleaned || raw;
+      const start = src.search(/[\{\[]/);
+      if (start >= 0) {
+        const opener = src[start];
+        const closer = opener === '{' ? '}' : ']';
+        let depth = 0, inStr = false, esc = false;
+        for (let i = start; i < src.length; i++) {
+          const ch = src[i];
+          if (esc) { esc = false; continue; }
+          if (ch === '\\') { esc = true; continue; }
+          if (ch === '"') { inStr = !inStr; continue; }
+          if (inStr) continue;
+          if (ch === opener) depth++;
+          else if (ch === closer) {
+            depth--;
+            if (depth === 0) {
+              try {
+                d = JSON.parse(src.slice(start, i + 1));
+                parsed = true;
+              } catch (e3) {}
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (!parsed) {
+      console.error('[API] Bad response from', ep, ':\n', raw.slice(0, 500));
+      throw new Error('Сервер вернул некорректный ответ (' + ep + ')');
+    }
+  }
+
+  if (!r.ok) {
+    const msg = (d && (d.error || d.detail)) || ('HTTP ' + r.status);
+    throw new Error(msg);
+  }
   return d;
 }
 
@@ -1312,7 +1371,6 @@ document.getElementById('refresh-btn')?.addEventListener('click', async function
   }
 });
 
-/* ============ FRIEND WATCH — мгновенно + сохраняется ============ */
 async function initFriendButtons() {
   if (!window.currentSteamId) return;
   try {
@@ -1358,8 +1416,6 @@ async function toggleFw(which) {
   if (!btn || btn.disabled) return;
 
   haptic('light'); soundClick();
-
-  // ⚡ МГНОВЕННОЕ переключение UI
   const curState = btn.dataset.state === 'on';
   const newState = !curState;
   updateFwBtn(btnId, newState);
@@ -1617,7 +1673,6 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     }
     loadPrices();
 
-    // Счётчик достижений — ждём фоновый скан
     const waitAch = async (n=0) => {
       if (n > 120) return;
       try {
@@ -1628,7 +1683,6 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     };
     waitAch();
 
-    // ===== 🎖 УРОВЕНЬ STEAM =====
     registerLazy('level-content', () => {
       callApi('/api/badges', {steam_id: sid}).then(b => {
         const c = document.getElementById('level-content');
@@ -1830,7 +1884,6 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       }).catch(e => { morphTo(document.getElementById('top-games'), emptyState('Ошибка загрузки игр', e.message, 'ghost')); setStepDone('games'); });
     });
 
-    // 🏆 Рейтинг друзей — по кнопке (экономит 30 сек)
     const _ftContent = document.getElementById('friends-top-content');
     _ftContent.innerHTML = `<button class="secondary" id="load-ft-btn" style="margin:0">📊 Загрузить рейтинг друзей (~10 сек)</button>`;
     document.getElementById('load-ft-btn').onclick = async function() {
@@ -1857,7 +1910,6 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       }
     };
 
-    // 🎒 Инвентарь — по кнопке
     const _invContent = document.getElementById('inventory-content');
     _invContent.innerHTML = `<button class="secondary" id="load-inv-btn" style="margin:0">🎒 Загрузить инвентарь (~30 сек)</button>`;
     document.getElementById('load-inv-btn').onclick = async function() {
@@ -1877,7 +1929,6 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       }
     };
 
-    // 🌐 Wishlist — по кнопке
     const _wlContent = document.getElementById('wishlist-content');
     _wlContent.innerHTML = `<button class="secondary" id="load-wl-btn" style="margin:0">🌐 Загрузить Wishlist (~5 сек)</button>`;
     document.getElementById('load-wl-btn').onclick = async function() {
