@@ -23,7 +23,6 @@ STEAM_API_KEY = os.getenv("STEAM_API_KEY", "")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "")
 PORT = int(os.getenv("PORT", "3000"))
 
-# ====== ЛИМИТЫ (уже не режем как раньше) ======
 MONITOR_INTERVAL  = int(os.getenv("MONITOR_INTERVAL", "3600"))
 FAST_INTERVAL     = int(os.getenv("FAST_INTERVAL", "1800"))
 SLOW_INTERVAL     = int(os.getenv("SLOW_INTERVAL", "21600"))
@@ -34,12 +33,12 @@ REGIONS_ORDER = ["ru", "kz", "us"]
 DB_FILE = "steam_monitor.db"
 MAX_GAMES_PER_PROFILE  = 2000
 MAX_STEAMSPY_PER_BATCH = 200
-MAX_ACH_SCAN           = 25
+MAX_ACH_SCAN           = 500
 
-# ====== ГЛОБАЛЬНЫЙ RATE LIMITER (90/мин) ======
+# ====== RATE LIMITER (120/мин) ======
 _rate_lock = threading.Lock()
 _rate_window = []
-RATE_LIMIT_PER_MIN = 90
+RATE_LIMIT_PER_MIN = 120
 RATE_LIMIT_WINDOW = 60
 
 
@@ -312,6 +311,7 @@ _SCAN_TTL  = 48 * 3600
 _rates_cache = {"ts": 0, "usd_to_rub": 95.0, "kzt_to_rub": 0.20, "eur_to_rub": 100.0}
 
 _MAX_PRICES_LOADING = set()
+_scan_progress = {}
 
 
 def update_rates():
@@ -901,20 +901,29 @@ def scan_achievements_cached(steam_id, games, max_games=None):
     dv = disk_cache_get(key, _SCAN_TTL)
     if dv is not None:
         _scan_cache[key] = (time.time(), dv)
+        _scan_progress[steam_id] = {"done": dv.get("scanned_games", 0),
+                                     "total": dv.get("scanned_games", 0), "finished": True}
         return dv
+
     games = _limit_games(games, steam_id)
     all_games = [g for g in games if g.get("appid")]
-    # Только игры с 5+ часами
-    played = sorted([g for g in all_games if g.get("playtime_forever", 0) >= 300],
+    played = sorted([g for g in all_games if g.get("playtime_forever", 0) >= 30],
                     key=lambda g: g.get("playtime_forever", 0), reverse=True)
+    unplayed = [g for g in all_games if g.get("playtime_forever", 0) < 30][:200]
+    to_scan = played + unplayed
     if max_games:
-        played = played[:max_games]
-    to_scan = played[:MAX_ACH_SCAN]
+        to_scan = to_scan[:max_games]
+    if len(to_scan) > MAX_ACH_SCAN:
+        to_scan = to_scan[:MAX_ACH_SCAN]
+
+    _scan_progress[steam_id] = {"done": 0, "total": len(to_scan), "finished": False}
+
     result = {"platinums": [], "rare": [], "total_achievements": 0,
               "per_game": {}, "scanned_games": 0}
     private_hits = [0]
     stop_scan = [False]
     lock = threading.Lock()
+    counter = [0]
 
     def process(g):
         if stop_scan[0] or _steam_is_blocked():
@@ -922,11 +931,15 @@ def scan_achievements_cached(steam_id, games, max_games=None):
         appid = g["appid"]
         try:
             achs, is_private = api.get_player_achievements(steam_id, appid, retries=1)
+            with lock:
+                counter[0] += 1
+                _scan_progress[steam_id]["done"] = counter[0]
             if is_private:
                 with lock:
                     private_hits[0] += 1
-                    if private_hits[0] >= 5:
+                    if private_hits[0] >= 20:
                         stop_scan[0] = True
+                        log.info(f"🔒 {steam_id}: достижения закрыты, скан прерван")
                 return None
             else:
                 with lock:
@@ -960,7 +973,7 @@ def scan_achievements_cached(steam_id, games, max_games=None):
         except Exception:
             return None
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=8) as ex:
         for r in ex.map(process, to_scan):
             if not r:
                 continue
@@ -976,6 +989,7 @@ def scan_achievements_cached(steam_id, games, max_games=None):
     result["rare"].sort(key=lambda x: x["percent"])
     _scan_cache[key] = (time.time(), result)
     disk_cache_set(key, result)
+    _scan_progress[steam_id]["finished"] = True
     return result
 
 
@@ -1581,9 +1595,22 @@ async def api_refresh_cache(request: Request):
         for k in list(_scan_cache.keys()):
             if sid in k:
                 _scan_cache.pop(k, None)
+        _scan_progress.pop(sid, None)
         return JSONResponse({"status": "ok", "cleared": cleared})
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
+
+
+@app.post("/api/scan_progress")
+async def api_scan_progress(request: Request):
+    try:
+        data = await request.json()
+        raw = (data.get("steam_id") or "").strip()
+        sid = raw if (raw.isdigit() and len(raw) == 17) else await asyncio.to_thread(resolve_id, raw)
+        p = _scan_progress.get(sid, {"done": 0, "total": 0, "finished": False})
+        return JSONResponse(p)
+    except Exception:
+        return JSONResponse({"done": 0, "total": 0, "finished": False})
 
 
 @app.post("/api/subscribe")
@@ -2466,7 +2493,7 @@ async def main():
     log.info(f"Порт {PORT}")
     log.info(f"⚙️ Rate limit: {RATE_LIMIT_PER_MIN} запросов/мин к Steam")
     log.info(f"⚙️ Интервалы: monitor={MONITOR_INTERVAL}s, fast={FAST_INTERVAL}s, slow={SLOW_INTERVAL}s, discount={DISCOUNT_INTERVAL}s")
-    log.info(f"⚙️ MAX_ACH_SCAN={MAX_ACH_SCAN} (только игры 5+ часов), TTL scan={_SCAN_TTL}s, TTL price={_PRICE_TTL}s")
+    log.info(f"⚙️ MAX_ACH_SCAN={MAX_ACH_SCAN} (игры 30+ мин + неигранные), TTL scan={_SCAN_TTL}s, TTL price={_PRICE_TTL}s")
     await asyncio.gather(
         start_bot(),
         server.serve(),
