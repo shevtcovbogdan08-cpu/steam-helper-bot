@@ -257,12 +257,10 @@
   .card { background:var(--card); backdrop-filter:blur(10px); border-radius:16px; padding:18px;
     margin-bottom:14px; border:1px solid var(--card-border); box-shadow:0 4px 20px rgba(0,0,0,.2);
     opacity:0; transform:translateY(15px); animation:slideUp .5s ease-out forwards;
-    scroll-margin-top:20px; content-visibility:auto; contain-intrinsic-size:0 400px;
-    will-change:transform, opacity; }
+    scroll-margin-top:20px; }
   .card.collapsed .card-body { max-height:0 !important; opacity:0; margin-top:0; }
   .card-body { max-height:8000px; opacity:1; overflow:hidden;
-    transition:max-height .4s, opacity .3s, margin-top .3s; margin-top:12px;
-    content-visibility:auto; contain-intrinsic-size:0 200px; }
+    transition:max-height .4s, opacity .3s, margin-top .3s; margin-top:12px; }
   .section-title { font-size:1.05em; font-weight:700; color:var(--warning); margin:0;
     display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none; }
   .section-title .chevron { font-size:.8em; transition:transform .3s; color:var(--text-muted); }
@@ -803,21 +801,13 @@ function showToast(msg, type = 'info', duration = 3000) {
 
 function debounce(fn, ms = 300) { let t; return function(...a) { clearTimeout(t); t = setTimeout(() => fn.apply(this, a), ms); }; }
 
+// ⚡ Лоадеры стартуют сразу (не по скроллу) — фикс для скорости
 const lazyLoaders = new Map();
-const lazyObserver = new IntersectionObserver((entries) => {
-  entries.forEach(entry => {
-    if (entry.isIntersecting) {
-      const l = lazyLoaders.get(entry.target);
-      if (l) { l(); lazyLoaders.delete(entry.target); lazyObserver.unobserve(entry.target); }
-    }
-  });
-}, { rootMargin: '1000px' });
 function registerLazy(id, loader) {
   const c = document.getElementById(id); if (!c) return;
-  const card = c.closest('.card') || c;
-  lazyLoaders.set(card, loader); lazyObserver.observe(card);
+  setTimeout(loader, 100);
 }
-function clearLazy() { lazyLoaders.clear(); document.querySelectorAll('.card').forEach(c => lazyObserver.unobserve(c)); }
+function clearLazy() { lazyLoaders.clear(); }
 
 function morphTo(container, htmlContent) {
   const sk = container.querySelector('.skeleton, .progress-bar');
@@ -1840,58 +1830,76 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       }).catch(e => { morphTo(document.getElementById('top-games'), emptyState('Ошибка загрузки игр', e.message, 'ghost')); setStepDone('games'); });
     });
 
-    registerLazy('friends-top-content', () => {
-      callApi('/api/friends_top', {steam_id: sid}).then(r => {
-        const c = document.getElementById('friends-top-content');
-        if (!r.top?.length) { morphTo(c, emptyState('Нет данных', '', 'lock')); return; }
+    // 🏆 Рейтинг друзей — по кнопке (экономит 30 сек)
+    const _ftContent = document.getElementById('friends-top-content');
+    _ftContent.innerHTML = `<button class="secondary" id="load-ft-btn" style="margin:0">📊 Загрузить рейтинг друзей (~10 сек)</button>`;
+    document.getElementById('load-ft-btn').onclick = async function() {
+      this.disabled = true; this.textContent = '⏳ Загружаю...';
+      try {
+        const r = await callApi('/api/friends_top', {steam_id: sid});
+        if (!r.top?.length) { morphTo(_ftContent, emptyState('Нет данных', '', 'lock')); return; }
         let h = '';
-        r.top.forEach((f,i) => {
+        r.top.forEach((f, i) => {
           const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i+1}.`;
-          h += `<div class="friend-row" data-sid="${f.steam_id}" style="animation-delay:${i*0.05}s;cursor:pointer">
+          h += `<div class="friend-row" data-sid="${f.steam_id}" style="cursor:pointer">
             <div class="friend-name"><span style="min-width:32px;font-weight:700;color:var(--warning)">${medal}</span>${f.avatar ? `<img class="friend-avatar" src="${escapeHtml(f.avatar)}" loading="lazy">` : ''}${escapeHtml(f.nickname)}</div>
             <div class="game-hours">${Math.round(f.hours).toLocaleString('ru')} ч</div></div>`;
         });
-        morphTo(c, h);
-        setTimeout(() => { c.querySelectorAll('.friend-row[data-sid]').forEach(r => r.addEventListener('click', () => {
-          const s = r.dataset.sid; if (!s) return;
-          haptic('medium'); soundClick(); input.value = s; loadProfile(s, true, true);
-        })); }, 100);
-      }).catch(e => morphTo(document.getElementById('friends-top-content'), emptyState('Ошибка', e.message, 'ghost')));
-    });
+        morphTo(_ftContent, h);
+        setTimeout(() => {
+          _ftContent.querySelectorAll('.friend-row[data-sid]').forEach(r => r.addEventListener('click', () => {
+            const s = r.dataset.sid; if (!s) return;
+            haptic('medium'); soundClick(); input.value = s; loadProfile(s, true, true);
+          }));
+        }, 100);
+      } catch(e) {
+        morphTo(_ftContent, emptyState('Ошибка', e.message, 'ghost'));
+      }
+    };
 
-    registerLazy('inventory-content', () => {
-      callApi('/api/inventory', {steam_id: sid}).then(inv => {
-        const c = document.getElementById('inventory-content');
-        if (!inv.top?.length) { morphTo(c, emptyState('Инвентарь пуст', inv.hint || 'Скрыт или пусто', 'lock')); return; }
+    // 🎒 Инвентарь — по кнопке
+    const _invContent = document.getElementById('inventory-content');
+    _invContent.innerHTML = `<button class="secondary" id="load-inv-btn" style="margin:0">🎒 Загрузить инвентарь (~30 сек)</button>`;
+    document.getElementById('load-inv-btn').onclick = async function() {
+      this.disabled = true; this.textContent = '⏳ Загружаю...';
+      try {
+        const inv = await callApi('/api/inventory', {steam_id: sid});
+        if (!inv.top?.length) { morphTo(_invContent, emptyState('Инвентарь пуст', inv.hint || 'Скрыт или пусто', 'lock')); return; }
         let h = `<div class="info-line">📦 Предметов: <b>${inv.total_count}</b></div>
           <div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 ${Math.round(inv.total_rub).toLocaleString('ru')} ₽</div>`;
-        inv.top.forEach((it,i) => {
+        inv.top.forEach((it) => {
           const ic = it.icon ? `https://community.cloudflare.steamstatic.com/economy/image/${it.icon}/64fx64f` : '';
-          h += `<div class="inv-row" style="animation-delay:${i*0.03}s">${ic ? `<img class="inv-icon" src="${ic}" loading="lazy">` : ''}<span class="inv-name" data-copy="${escapeHtml(it.name)}">${escapeHtml(it.name)}${it.amount > 1 ? ` ×${it.amount}` : ''}</span><span class="inv-price">${Math.round(it.total).toLocaleString('ru')} ₽</span></div>`;
+          h += `<div class="inv-row"><span class="inv-name">${ic ? `<img class="inv-icon" src="${ic}" loading="lazy">` : ''}${escapeHtml(it.name)}${it.amount > 1 ? ` ×${it.amount}` : ''}</span><span class="inv-price">${Math.round(it.total).toLocaleString('ru')} ₽</span></div>`;
         });
-        morphTo(c, h);
-        setTimeout(() => { c.querySelectorAll('.inv-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
-      }).catch(e => morphTo(document.getElementById('inventory-content'), emptyState('Недоступно', e.message, 'lock')));
-    });
+        morphTo(_invContent, h);
+      } catch(e) {
+        morphTo(_invContent, emptyState('Ошибка', e.message, 'ghost'));
+      }
+    };
 
-    registerLazy('wishlist-content', () => {
-      callApi('/api/wishlist', {steam_id: sid}).then(w => {
-        const c = document.getElementById('wishlist-content');
-        if (!w.items?.length) { morphTo(c, emptyState('Wishlist пуст', w.hint || 'Скрыт или пусто', 'lock')); return; }
+    // 🌐 Wishlist — по кнопке
+    const _wlContent = document.getElementById('wishlist-content');
+    _wlContent.innerHTML = `<button class="secondary" id="load-wl-btn" style="margin:0">🌐 Загрузить Wishlist (~5 сек)</button>`;
+    document.getElementById('load-wl-btn').onclick = async function() {
+      this.disabled = true; this.textContent = '⏳ Загружаю...';
+      try {
+        const w = await callApi('/api/wishlist', {steam_id: sid});
+        if (!w.items?.length) { morphTo(_wlContent, emptyState('Wishlist пуст', w.hint || 'Скрыт или пусто', 'lock')); return; }
         let h = `<div class="info-line">🌐 Всего: <b>${w.count}</b> игр</div>`;
         if (w.total_rub > 0) h += `<div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 Топ-${w.shown}: ${Math.round(w.total_rub).toLocaleString('ru')} ₽</div>`;
         h += '<div style="margin-top:10px"></div>';
-        w.items.forEach((it,i) => {
+        w.items.forEach((it) => {
           let pt = '—'; let bd = '';
           if (it.is_free) pt = '🆓 Бесплатно';
           else if (it.price > 0) pt = Math.round(it.price).toLocaleString('ru') + ' ₽';
           if (it.discount_percent > 0) bd = `<span style="background:linear-gradient(135deg,#2ecc71,#27ae60);color:#fff;font-size:.7em;font-weight:700;padding:2px 6px;border-radius:6px;margin-right:6px">-${it.discount_percent}%</span>`;
-          h += `<div class="wl-row" style="animation-delay:${i*0.03}s"><span class="wl-name" data-copy="${escapeHtml(it.name)}">${bd}${escapeHtml(it.name)}</span><span class="wl-price">${pt}</span></div>`;
+          h += `<div class="wl-row"><span class="wl-name">${bd}${escapeHtml(it.name)}</span><span class="wl-price">${pt}</span></div>`;
         });
-        morphTo(c, h);
-        setTimeout(() => { c.querySelectorAll('.wl-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
-      }).catch(e => morphTo(document.getElementById('wishlist-content'), emptyState('Недоступно', e.message, 'lock')));
-    });
+        morphTo(_wlContent, h);
+      } catch(e) {
+        morphTo(_wlContent, emptyState('Ошибка', e.message, 'ghost'));
+      }
+    };
 
     registerLazy('cs2-stats-content', () => {
       callApi('/api/cs2_stats', {steam_id: sid}).then(r => {
