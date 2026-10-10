@@ -571,7 +571,6 @@
       <button class="secondary" id="refresh-btn" style="margin-top:10px;width:100%">🔄 Обновить данные</button>
     </div>
 
-    <!-- 🎖 УРОВЕНЬ STEAM (заменяет старую карточку Значки) -->
     <div class="card" data-section="level" id="card-level">
       <div class="section-title">🎖 Уровень Steam <span class="chevron">▼</span></div>
       <div class="card-body"><div id="level-content"><div class="skeleton"></div></div></div>
@@ -664,7 +663,6 @@
       <div class="card-body"><div id="rarity-content"><div class="skeleton"></div></div></div>
     </div>
 
-    <!-- 🏆 ИДЕАЛЬНЫЕ ДОСТИЖЕНИЯ (переименованные платины) -->
     <div class="card" data-section="plats" id="card-plats">
       <div class="section-title">🏆 Идеальные достижения <span class="chevron">▼</span></div>
       <div class="card-body">
@@ -919,21 +917,24 @@ function applyTgTheme() {
 if (tg?.onEvent) tg.onEvent('themeChanged', applyTgTheme);
 if (SETTINGS.tgTheme) applyTgTheme();
 
+/* === THEME PICKER (fixed) === */
 const themeMenu = document.getElementById('theme-menu');
+const _themeBtn = document.getElementById('theme-picker');
 let _themeOpenedAt = 0;
 function openThemeMenu(e) {
-  e.stopPropagation(); e.preventDefault();
+  if (e) { e.preventDefault(); e.stopPropagation(); }
   _themeOpenedAt = Date.now();
   haptic('light'); soundClick();
   themeMenu.classList.toggle('open');
 }
-document.getElementById('theme-picker').addEventListener('pointerup', openThemeMenu);
-document.getElementById('theme-picker').addEventListener('click', e => e.stopPropagation());
+_themeBtn.addEventListener('click', openThemeMenu);
 themeMenu.addEventListener('click', e => e.stopPropagation());
-document.addEventListener('pointerup', (e) => {
-  if (Date.now() - _themeOpenedAt < 250) return;
-  if (!themeMenu.contains(e.target)) themeMenu.classList.remove('open');
-});
+document.addEventListener('click', (e) => {
+  if (Date.now() - _themeOpenedAt < 300) return;
+  if (!themeMenu.contains(e.target) && !_themeBtn.contains(e.target)) {
+    themeMenu.classList.remove('open');
+  }
+}, true);
 document.querySelectorAll('.theme-menu-item').forEach(item => {
   item.addEventListener('click', () => {
     haptic('medium'); soundClick();
@@ -952,16 +953,17 @@ document.getElementById('theme-toggle').addEventListener('click', (e) => {
   withViewTransition(() => applyTheme(next));
 });
 
+/* === SETTINGS MODAL (fixed) === */
 const settingsModal = document.getElementById('settings-modal');
+const _settingsBtn = document.getElementById('settings-btn');
 let _settingsOpenedAt = 0;
 function openSettings(e) {
-  e.stopPropagation(); e.preventDefault();
+  if (e) { e.preventDefault(); e.stopPropagation(); }
   _settingsOpenedAt = Date.now();
   haptic('light'); soundClick();
   settingsModal.classList.add('open');
 }
-document.getElementById('settings-btn').addEventListener('pointerup', openSettings);
-document.getElementById('settings-btn').addEventListener('click', e => e.stopPropagation());
+_settingsBtn.addEventListener('click', openSettings);
 settingsModal.addEventListener('click', e => { if (e.target === settingsModal) settingsModal.classList.remove('open'); });
 
 function refreshSettingsUI() {
@@ -1822,7 +1824,6 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       }).catch(e => morphTo(document.getElementById('rarity-content'), emptyState('Ошибка', e.message, 'ghost')));
     });
 
-    // ===== 🏆 ИДЕАЛЬНЫЕ ДОСТИЖЕНИЯ =====
     registerLazy('plats-list', () => {
       callApi('/api/achievements', {steam_id: sid}).then(a => {
         const c = document.getElementById('plats-list');
