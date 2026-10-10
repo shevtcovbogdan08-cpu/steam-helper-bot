@@ -121,12 +121,17 @@
   .load-step.done { background:var(--success); color:#fff; }
   .load-step-arrow { color:var(--text-muted); font-size:.8em; }
 
+  /* ===== КНОПКИ ПОД ШАПКОЙ TELEGRAM ===== */
   .theme-toggle, .theme-picker, .settings-btn {
-    position:fixed; top:12px; width:44px; height:44px; border-radius:50%;
+    position:fixed;
+    top: calc(64px + env(safe-area-inset-top, 0px));
+    width:44px; height:44px; border-radius:50%;
     background:var(--card); backdrop-filter:blur(10px); border:1px solid var(--card-border);
     display:flex; align-items:center; justify-content:center; cursor:pointer;
-    z-index:120; font-size:18px; box-shadow:0 4px 12px rgba(0,0,0,.25);
-    user-select:none; touch-action:manipulation;
+    z-index:1000; font-size:18px; box-shadow:0 4px 12px rgba(0,0,0,.25);
+    user-select:none; -webkit-user-select:none;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+    pointer-events: auto;
   }
   .theme-toggle { right:12px; }
   .theme-picker { right:64px; }
@@ -134,9 +139,12 @@
   .theme-toggle:active, .theme-picker:active, .settings-btn:active { transform:scale(.9); }
 
   .theme-menu {
-    position:fixed; top:64px; right:12px; background:var(--card); backdrop-filter:blur(15px);
+    position:fixed;
+    top: calc(116px + env(safe-area-inset-top, 0px));
+    right:12px;
+    background:var(--card); backdrop-filter:blur(15px);
     border:1px solid var(--card-border); border-radius:14px; padding:8px;
-    display:none; z-index:130; box-shadow:0 8px 30px rgba(0,0,0,.4);
+    display:none; z-index:1001; box-shadow:0 8px 30px rgba(0,0,0,.4);
   }
   .theme-menu.open { display:block; }
   .theme-menu-item { display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:8px; cursor:pointer; font-size:14px; color:var(--text); }
@@ -236,8 +244,8 @@
     font-weight:600; cursor:pointer; transition:box-shadow .3s, transform .15s;
     box-shadow:0 4px 15px rgba(233,69,96,.3); position:relative; overflow:hidden; }
   button:active:not(:disabled) { transform:scale(.97); }
-  button:disabled { background:#555; box-shadow:none; cursor:not-allowed; }
-  button.secondary { background:var(--input-bg); color:var(--text); box-shadow:none; font-size:14px; padding:10px; margin-top:6px; }
+  button:disabled { background:#555; box-shadow:none; cursor:not-allowed; opacity:.6; }
+  button.secondary { background:var(--input-bg); color:var(--text); box-shadow:none; font-size:14px; padding:10px; margin-top:6px; border:1px solid var(--card-border); }
 
   .ripple { position:absolute; border-radius:50%; background:rgba(255,255,255,.5); transform:scale(0); animation:rippleAnim .6s; pointer-events:none; }
   @keyframes rippleAnim { to { transform:scale(4); opacity:0; } }
@@ -911,22 +919,13 @@ function applyTgTheme() {
 if (tg?.onEvent) tg.onEvent('themeChanged', applyTgTheme);
 if (SETTINGS.tgTheme) applyTgTheme();
 
-/* ============ BULLETPROOF TAP HANDLER ============ */
+/* ============ BULLETPROOF TAP (только click) ============ */
 function bindTap(el, fn) {
   if (!el) return;
-  let handled = false;
-  const run = (e) => {
-    if (handled) return;
-    handled = true;
-    setTimeout(() => { handled = false; }, 400);
-    if (e) {
-      try { e.preventDefault(); } catch(_) {}
-      try { e.stopPropagation(); } catch(_) {}
-    }
+  el.addEventListener('click', function(e) {
+    try { e.stopPropagation(); } catch(_) {}
     try { fn(e); } catch(err) { console.error('tap err', err); }
-  };
-  el.addEventListener('touchend', run, {passive: false});
-  el.addEventListener('click', run);
+  });
 }
 
 /* ============ THEME PICKER ============ */
@@ -944,11 +943,11 @@ bindTap(_themeBtn, openThemeMenu);
 themeMenu.addEventListener('click', e => e.stopPropagation());
 
 document.addEventListener('click', (e) => {
-  if (Date.now() - _themeOpenedAt < 400) return;
+  if (Date.now() - _themeOpenedAt < 300) return;
   if (!themeMenu.contains(e.target) && !_themeBtn.contains(e.target)) {
     themeMenu.classList.remove('open');
   }
-}, true);
+});
 
 document.querySelectorAll('.theme-menu-item').forEach(item => {
   bindTap(item, () => {
@@ -1304,45 +1303,128 @@ document.querySelectorAll('.filter-btn').forEach(btn => {
   });
 });
 
-document.getElementById('refresh-btn')?.addEventListener('click', function() {
+document.getElementById('refresh-btn')?.addEventListener('click', async function() {
   haptic('medium'); soundClick();
   const id = window.currentSteamId; if (!id) return;
   this.textContent = '⏳ Обновляю...';
-  loadProfile(id, false, false).finally(() => { this.textContent = '🔄 Обновить данные'; });
+  this.disabled = true;
+  try {
+    try {
+      await fetch('/api/refresh_cache', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({steam_id: id})
+      });
+    } catch(_) {}
+    await loadProfile(id, false, false);
+  } finally {
+    this.textContent = '🔄 Обновить данные';
+    this.disabled = false;
+  }
 });
 
+/* ============ FRIEND WATCH (пофикшено) ============ */
 async function initFriendButtons() {
   if (!window.currentSteamId) return;
   try {
-    const s = await callApi('/api/my_watch_status', {initData: tg?.initData || '', steam_id: window.currentSteamId});
+    let initData = tg?.initData || '';
+    if (!initData && tg?.initDataUnsafe?.user?.id) {
+      initData = `user=${encodeURIComponent(JSON.stringify(tg.initDataUnsafe.user))}`;
+    }
+    const s = await callApi('/api/my_watch_status', {
+      initData, steam_id: window.currentSteamId
+    });
     updateFwBtn('fw-online-btn', s.fw_online);
     updateFwBtn('fw-games-btn', s.fw_games);
     updateFwBtn('fw-ach-btn', s.fw_ach);
-  } catch(e) {}
+  } catch(e) {
+    console.warn('initFriendButtons:', e.message);
+  }
 }
+
 function updateFwBtn(id, on) {
   const btn = document.getElementById(id); if (!btn) return;
-  btn.style.background = on ? 'linear-gradient(135deg,#2ecc71,#27ae60)' : 'var(--input-bg)';
-  btn.style.color = on ? '#fff' : 'var(--text)';
+  if (on) {
+    btn.style.background = 'linear-gradient(135deg,#2ecc71,#27ae60)';
+    btn.style.color = '#fff';
+    btn.style.border = '2px solid #2ecc71';
+  } else {
+    btn.style.background = 'var(--input-bg)';
+    btn.style.color = 'var(--text)';
+    btn.style.border = '1px solid var(--card-border)';
+  }
 }
+
 async function toggleFw(which) {
+  if (!window.currentSteamId) {
+    showToast('Сначала загрузите профиль', 'warning', 1500);
+    return;
+  }
   haptic('medium'); soundClick();
-  if (!window.currentSteamId) return;
+
+  const btnId = which === 'fw_online' ? 'fw-online-btn'
+              : which === 'fw_games'  ? 'fw-games-btn'
+              :                         'fw-ach-btn';
+  const btn = document.getElementById(btnId);
+  const oldText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳';
+
   try {
-    const s = await callApi('/api/my_watch_status', {initData: tg?.initData || '', steam_id: window.currentSteamId});
-    await callApi('/api/friend_watch', {
-      initData: tg?.initData || '', steam_id: window.currentSteamId,
-      watch_online: which === 'fw_online' ? !s.fw_online : s.fw_online,
-      watch_games: which === 'fw_games' ? !s.fw_games : s.fw_games,
-      watch_ach: which === 'fw_ach' ? !s.fw_ach : s.fw_ach,
+    let initData = tg?.initData || '';
+    if (!initData && tg?.initDataUnsafe?.user?.id) {
+      initData = `user=${encodeURIComponent(JSON.stringify(tg.initDataUnsafe.user))}`;
+    }
+    if (!initData) {
+      showToast('Откройте Mini App через Telegram', 'error', 3000);
+      return;
+    }
+
+    const status = await callApi('/api/my_watch_status', {
+      initData, steam_id: window.currentSteamId
     });
-    showToast('Готово', 'success', 1200); hapticNotify('success');
-    initFriendButtons();
-  } catch(e) { showToast('Ошибка: ' + e.message, 'error'); }
+
+    if (status.error === 'no_user') {
+      showToast('Не удалось определить пользователя Telegram', 'error', 3000);
+      return;
+    }
+
+    const payload = {
+      initData,
+      steam_id: window.currentSteamId,
+      watch_online: which === 'fw_online' ? !status.fw_online : status.fw_online,
+      watch_games:  which === 'fw_games'  ? !status.fw_games  : status.fw_games,
+      watch_ach:    which === 'fw_ach'    ? !status.fw_ach    : status.fw_ach,
+    };
+
+    await callApi('/api/friend_watch', payload);
+
+    updateFwBtn('fw-online-btn', payload.watch_online);
+    updateFwBtn('fw-games-btn',  payload.watch_games);
+    updateFwBtn('fw-ach-btn',    payload.watch_ach);
+
+    showToast('Готово', 'success', 1000);
+    hapticNotify('success');
+  } catch(e) {
+    showToast('Ошибка: ' + (e.message || 'unknown'), 'error', 2500);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
 }
-document.getElementById('fw-online-btn').addEventListener('click', () => toggleFw('fw_online'));
-document.getElementById('fw-games-btn').addEventListener('click', () => toggleFw('fw_games'));
-document.getElementById('fw-ach-btn').addEventListener('click', () => toggleFw('fw_ach'));
+
+document.getElementById('fw-online-btn').addEventListener('click', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  toggleFw('fw_online');
+});
+document.getElementById('fw-games-btn').addEventListener('click', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  toggleFw('fw_games');
+});
+document.getElementById('fw-ach-btn').addEventListener('click', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  toggleFw('fw_ach');
+});
 
 document.getElementById('export-csv').addEventListener('click', async () => {
   haptic('medium'); soundClick();
@@ -1513,10 +1595,25 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     };
 
     setStep('prices');
-    async function loadPrices(retry = 0) {
+    async function loadPrices(attempt = 0) {
+      if (attempt > 20) {
+        const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
+        document.getElementById('pp-value').textContent = '—';
+        document.getElementById('pp-sub').textContent = 'Не удалось. Нажми «Обновить»';
+        setStepDone('prices');
+        return;
+      }
       try {
         const p = await callApi('/api/prices', {steam_id: sid});
         const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
+
+        if (p.status === 'loading' || (p.hint && p.hint.indexOf('⏳') >= 0)) {
+          document.getElementById('pp-value').textContent = '⏳';
+          document.getElementById('pp-sub').textContent = 'Считаю цены...';
+          setTimeout(() => loadPrices(attempt + 1), 4000);
+          return;
+        }
+
         document.getElementById('pp-value').textContent = Math.round(p.total_rub).toLocaleString('ru') + ' ₽';
         let s = `Проверено ${p.checked} игр`;
         if (p.hint) s = '⚠️ ' + p.hint;
@@ -1524,7 +1621,7 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
         document.getElementById('pp-sub').textContent = s;
         setStepDone('prices');
       } catch(e) {
-        if (retry < 2) { setTimeout(() => loadPrices(retry + 1), 2000); return; }
+        if (attempt < 3) { setTimeout(() => loadPrices(attempt + 1), 3000); return; }
         const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
         document.getElementById('pp-value').textContent = '—';
         document.getElementById('pp-sub').textContent = 'Не удалось. Нажми «Обновить»';
@@ -1533,7 +1630,7 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     }
     loadPrices();
 
-    // Счётчик достижений (раньше заполнялся из «Полки»)
+    // Счётчик достижений
     callApi('/api/achievements', {steam_id: sid}).then(a => {
       animateNumber(document.getElementById('stat-ach'), a.total_achievements || 0);
     }).catch(() => {});
