@@ -166,8 +166,9 @@ def blocked_response(msg="Steam временно недоступен. Попр�
     return JSONResponse({"error": msg, "blocked": True}, status_code=503)
 
 
+# ✅ pool_maxsize 16 → 64 (фикс warning "Connection pool is full")
 _session = requests.Session()
-_adapter = _RateLimitedAdapter(pool_connections=32, pool_maxsize=32, max_retries=1)
+_adapter = _RateLimitedAdapter(pool_connections=64, pool_maxsize=64, max_retries=1)
 _session.mount("https://", _adapter)
 _session.mount("http://", _adapter)
 
@@ -893,7 +894,6 @@ _scan_cache = {}
 
 
 def scan_achievements_cached(steam_id, games, max_games=None):
-    """Если есть кэш — вернуть. Иначе — пустой результат, скан идёт в фоне."""
     key = f"scan_{steam_id}_full"
     v = _scan_cache.get(key)
     if v and time.time() - v[0] < _SCAN_TTL:
@@ -1910,7 +1910,7 @@ async def api_friends_top(request: Request):
                 g, c = api.get_owned_games(fid)
                 h = round(sum(x.get("playtime_forever", 0) for x in g) / 60, 1)
                 return {"steam_id": fid, "nickname": p.get("personaname", "—"),
-                        "avatar": p.get("avatar", ""), "hours": h, "games": c}
+                        "avatar": p.get("avatar", ""), "hours": h, "games": len(g) if g else c}
             except Exception:
                 return None
 
@@ -2275,7 +2275,6 @@ async def api_cs2_stats(request: Request):
 
 @app.post("/api/rarity")
 async def api_rarity(request: Request):
-    """Новая формула: точнее по % и платинам."""
     try:
         if _steam_is_blocked():
             return blocked_response()
@@ -2294,7 +2293,6 @@ async def api_rarity(request: Request):
                                   "games": 0, "hours": 0, "achievements": 0, "platinums": 0,
                                   "percentile_str": "0%"})
 
-        # Используем уже готовый скан (не запускаем новый)
         scan = disk_cache_get(f"scan_{sid}_full", _SCAN_TTL)
         if not scan:
             scan = {"platinums": [], "total_achievements": 0, "scanned_games": 0, "per_game": {}}
@@ -2304,15 +2302,6 @@ async def api_rarity(request: Request):
         ta = scan.get("total_achievements", 0)
         pl = len(scan.get("platinums", []))
 
-        # Формула: игры + часы + ачивки + платины
-        # Ориентиры:
-        #   <100       → 10%    (новичок)
-        #   <500       → 25%    (маленькая либа)
-        #   <1500      → 50%    (обычный)
-        #   <3000      → 70%    (активный)
-        #   <6000      → 85%    (хардкор)
-        #   <12000     → 95%    (профи)
-        #   >=12000    → 99.5%  (легенда)
         score = games_count + th * 0.3 + ta * 0.7 + pl * 50
 
         if score < 100:   pct = 10.0;  rank = "🐣 Новичок"
@@ -2323,7 +2312,6 @@ async def api_rarity(request: Request):
         elif score < 12000: pct = 95.0; rank = "🏆 Профи"
         else: pct = 99.5; rank = "👑 Легенда Steam"
 
-        # Уточнение процента внутри диапазона
         if score < 500 and score >= 100:
             pct = 10 + (score - 100) / 400 * 15
         elif score < 1500 and score >= 500:
@@ -2576,6 +2564,7 @@ async def main():
     log.info(f"Порт {PORT}")
     log.info(f"⚙️ Rate limit: {RATE_LIMIT_PER_MIN}/мин")
     log.info(f"⚙️ MAX_ACH_SCAN={MAX_ACH_SCAN}, TTL scan={_SCAN_TTL}s, TTL price={_PRICE_TTL}s")
+    log.info(f"⚙️ Pool size: 64")
     await asyncio.gather(
         start_bot(),
         server.serve(),
