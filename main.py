@@ -189,6 +189,17 @@ def init_db():
         cur.execute("""CREATE TABLE IF NOT EXISTS user_settings (
             chat_id INTEGER PRIMARY KEY, digest INTEGER DEFAULT 0, created_at INTEGER)""")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_sid ON subscriptions(steam_id)")
+
+        # 🧹 Миграция: удаляем старые записи friend_state от прежней логики
+        #    (когда friend_id был "другом друга", а не самим профилем)
+        try:
+            cur.execute("DELETE FROM friend_state WHERE friend_id != steam_id")
+            deleted = cur.rowcount or 0
+            if deleted > 0:
+                log.info(f"🧹 Очищено старых записей friend_state: {deleted}")
+        except Exception as e:
+            log.warning(f"friend_state cleanup: {e}")
+
         conn.commit()
         conn.close()
         log.info("БД готова")
@@ -349,19 +360,34 @@ class SteamAPI:
         return res
 
     def get_player_achievements(self, sid, appid, retries=2):
+        """Возвращает (achievements, is_private). 403 = приватный профиль — тихо, без логов."""
         for attempt in range(retries):
             try:
-                d = self._get(f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/",
+                r = self._req(f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/",
                               {"steamid": sid, "appid": appid, "l": "russian"})
+                if r.status_code == 403:
+                    return [], True
+                if r.status_code != 200:
+                    time.sleep(0.5)
+                    continue
+                try:
+                    d = r.json()
+                except Exception:
+                    return [], False
                 ps = d.get("playerstats", {})
                 if ps.get("success") is False:
-                    return []
-                return ps.get("achievements", [])
+                    # может быть "Profile is not public" или "нет ачивок у игры"
+                    err = str(ps.get("error", "")).lower()
+                    if "not public" in err or "private" in err:
+                        return [], True
+                    return [], False
+                return ps.get("achievements", []), False
             except Exception:
                 if attempt < retries - 1:
                     time.sleep(0.5 + attempt)
                     continue
-                return []
+                return [], False
+        return [], False
 
     def get_global_ach_pct(self, appid):
         try:
@@ -408,12 +434,10 @@ class SteamAPI:
                              timeout=15, headers=get_random_headers())
             if r.status_code != 200:
                 return icons
-            # Отрезаем возможный префикс от BOM
             content = r.content
             try:
                 root = ET.fromstring(content)
             except ET.ParseError:
-                # Иногда есть мусор до XML — найдём первый '<'
                 idx = content.find(b"<")
                 if idx > 0:
                     root = ET.fromstring(content[idx:])
@@ -439,7 +463,7 @@ class SteamAPI:
         return icons
 
     def get_badges_full(self, sid):
-        """Полные данные о значках профиля: уровень, XP, список с иконками."""
+        """Полные данные о значках: уровень, XP, значки с иконками, награды профиля."""
         b = self.get_badges(sid)
         if not b:
             return None
@@ -466,7 +490,6 @@ class SteamAPI:
             scarcity = int(bd.get("scarcity", 0) or 0)
             appid = int(bd.get("appid", 0) or 0)
             info = icons.get(bid, {})
-            # tier по scarcity
             if scarcity <= 0:
                 tier = "grey"
             elif scarcity < 5:
@@ -484,11 +507,9 @@ class SteamAPI:
                 "title": info.get("title", "") or (f"App {appid}" if appid else f"Badge #{bid}"),
             })
 
-        # Значки с иконками идут вперёд, потом по XP
         badges_list.sort(key=lambda x: (not bool(x["icon"]), -x["xp"], -x["level"]))
         total_xp = sum(x["xp"] for x in badges_list)
 
-        # Награды профиля (Steam Awards = badgeid 4, 8, 12, ...)
         awards_ids = {4, 8, 12, 13, 14, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33}
         awards = [x for x in badges_list if x["badgeid"] in awards_ids]
 
@@ -835,10 +856,26 @@ def scan_achievements_cached(steam_id, games, max_games=None):
     result = {"platinums": [], "rare": [], "total_achievements": 0,
               "per_game": {}, "scanned_games": 0}
 
+    private_hits = [0]
+    stop_scan = [False]
+    lock = threading.Lock()
+
     def process(g):
+        if stop_scan[0]:
+            return None
         appid = g["appid"]
         try:
-            achs = api.get_player_achievements(steam_id, appid, retries=2)
+            achs, is_private = api.get_player_achievements(steam_id, appid, retries=2)
+            if is_private:
+                with lock:
+                    private_hits[0] += 1
+                    if private_hits[0] >= 5:
+                        stop_scan[0] = True
+                        log.info(f"🔒 {steam_id}: достижения закрыты, скан прерван")
+                return None
+            else:
+                with lock:
+                    private_hits[0] = 0
             if not achs:
                 return None
             al = [a for a in achs if a.get("achieved") in (1, True, "1")]
@@ -902,7 +939,7 @@ async def cmd_start(message: Message):
         "Статистика любого профиля Steam.\n\n"
         "🔔 Присылаю:\n"
         "• 🛡 VAC-баны\n• 🏆 Достижения\n"
-        "• 🎮 Друзья: онлайн/покупки/ачивки\n"
+        "• 🎮 Профиль: онлайн/покупки/ачивки\n"
         "• 💰 Скидки wishlist\n• 📬 Дайджест в 10:00\n\n"
         "📋 Команды:\n/help — помощь\n/my_watch — подписки\n"
         "/stats — сколько подписок\n/top_games [id] — топ-10 игр\n"
@@ -916,7 +953,7 @@ async def cmd_help(message: Message):
     await message.answer(
         "📖 <b>Помощь</b>\n\n"
         "<b>Как подписаться:</b>\n1. Открой Mini App\n2. Найди профиль\n"
-        "3. Нажми 🛡 VAC и 🏆 Достижения\n4. Для друзей — кнопки 🟢🎮🏆\n\n"
+        "3. Нажми 🛡 VAC и 🏆 Достижения\n4. Для слежения за профилем — кнопки 🟢🎮🏆\n\n"
         "<b>Команды:</b>\n/my_watch — подписки\n/stats — статистика\n"
         "/top_games [id] — топ игр\n/price [id] — стоимость\n"
         "/find [ник] — поиск\n/digest_on — вкл дайджест\n"
@@ -933,7 +970,7 @@ async def cmd_stats(message: Message):
     await message.answer(
         f"📊 <b>Твоя статистика</b>\n\n"
         f"🔔 Профилей: <b>{subs[0]['c'] if subs else 0}</b>\n"
-        f"👥 Друзей: <b>{fw[0]['c'] if fw else 0}</b>\n"
+        f"👥 Слежу за: <b>{fw[0]['c'] if fw else 0}</b>\n"
         f"📬 Дайджест: <b>{d}</b>",
         reply_markup=kb_webapp())
 
@@ -957,7 +994,7 @@ async def cmd_my_watch(message: Message):
             text += f"• <b>{s['nickname']}</b> — {' '.join(marks) or '—'}\n"
         text += "\n"
     if fw:
-        text += "👥 <b>Друзья:</b>\n\n"
+        text += "👥 <b>Слежу за профилями:</b>\n\n"
         for f in fw:
             marks = []
             if f["watch_online"]:
@@ -1140,7 +1177,7 @@ async def monitor_subscriptions():
 
                         def count_ach(g):
                             try:
-                                achs = api.get_player_achievements(steam_id, g["appid"])
+                                achs, _ = api.get_player_achievements(steam_id, g["appid"])
                                 return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
                             except Exception:
                                 return 0
@@ -1174,7 +1211,7 @@ async def monitor_subscriptions():
 
 
 async def friend_watch_loop():
-    """Следит ТОЛЬКО за выбранным профилем, а не за его друзьями."""
+    """Следит ТОЛЬКО за выбранным профилем (не за его друзьями)."""
     log.info(f"Friend-watch: {FAST_INTERVAL}с")
     await asyncio.sleep(30)
     while True:
@@ -1188,7 +1225,6 @@ async def friend_watch_loop():
                 by_steam.setdefault(f["steam_id"], []).append(f)
             for sid, watchers in by_steam.items():
                 try:
-                    # Получаем профиль ТОЛЬКО этого sid
                     profiles = await asyncio.to_thread(api.get_friend_summaries, [sid])
                     if not profiles:
                         continue
@@ -1261,7 +1297,7 @@ async def friend_library_loop():
 
                         def c_ach(g):
                             try:
-                                achs = api.get_player_achievements(sid, g["appid"])
+                                achs, _ = api.get_player_achievements(sid, g["appid"])
                                 return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
                             except Exception:
                                 return 0
@@ -1509,7 +1545,7 @@ async def api_subscribe(request: Request):
 
             def ca(g):
                 try:
-                    achs = api.get_player_achievements(sid, g["appid"])
+                    achs, _ = api.get_player_achievements(sid, g["appid"])
                     return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
                 except Exception:
                     return 0
@@ -2019,7 +2055,7 @@ async def api_wishlist(request: Request):
 
 @app.post("/api/badges")
 async def api_badges(request: Request):
-    """Новый формат: уровень, XP, значки с иконками, награды."""
+    """Уровень, XP, значки с иконками, награды профиля."""
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
