@@ -23,6 +23,7 @@ STEAM_API_KEY = os.getenv("STEAM_API_KEY", "")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "")
 PORT = int(os.getenv("PORT", "3000"))
 
+# ====== ЛИМИТЫ (уже не режем как раньше) ======
 MONITOR_INTERVAL  = int(os.getenv("MONITOR_INTERVAL", "3600"))
 FAST_INTERVAL     = int(os.getenv("FAST_INTERVAL", "1800"))
 SLOW_INTERVAL     = int(os.getenv("SLOW_INTERVAL", "21600"))
@@ -35,7 +36,7 @@ MAX_GAMES_PER_PROFILE  = 2000
 MAX_STEAMSPY_PER_BATCH = 200
 MAX_ACH_SCAN           = 25
 
-# ====== ГЛОБАЛЬНЫЙ RATE LIMITER ======
+# ====== ГЛОБАЛЬНЫЙ RATE LIMITER (90/мин) ======
 _rate_lock = threading.Lock()
 _rate_window = []
 RATE_LIMIT_PER_MIN = 90
@@ -903,7 +904,7 @@ def scan_achievements_cached(steam_id, games, max_games=None):
         return dv
     games = _limit_games(games, steam_id)
     all_games = [g for g in games if g.get("appid")]
-    # ✅ только игры с 5+ часами, без неигранных
+    # Только игры с 5+ часами
     played = sorted([g for g in all_games if g.get("playtime_forever", 0) >= 300],
                     key=lambda g: g.get("playtime_forever", 0), reverse=True)
     if max_games:
@@ -1516,12 +1517,10 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 
 def get_chat_id(init_data: str):
-    """Возвращает chat_id из initData. Работает и с полным initData, и с fallback 'user=...'."""
     try:
         from urllib.parse import parse_qs, unquote
         if not init_data:
             return None
-        # Fallback формат: user=%7B%22id%22%3A123...%7D
         if init_data.startswith("user="):
             raw = init_data[5:]
             try:
@@ -2465,9 +2464,9 @@ async def main():
     config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(config)
     log.info(f"Порт {PORT}")
-    log.info(f"⚙️ Rate limit: {RATE_LIMIT_PER_MIN}/мин к Steam")
+    log.info(f"⚙️ Rate limit: {RATE_LIMIT_PER_MIN} запросов/мин к Steam")
     log.info(f"⚙️ Интервалы: monitor={MONITOR_INTERVAL}s, fast={FAST_INTERVAL}s, slow={SLOW_INTERVAL}s, discount={DISCOUNT_INTERVAL}s")
-    log.info(f"⚙️ MAX_ACH_SCAN={MAX_ACH_SCAN}, TTL scan={_SCAN_TTL}s, TTL price={_PRICE_TTL}s")
+    log.info(f"⚙️ MAX_ACH_SCAN={MAX_ACH_SCAN} (только игры 5+ часов), TTL scan={_SCAN_TTL}s, TTL price={_PRICE_TTL}s")
     await asyncio.gather(
         start_bot(),
         server.serve(),
