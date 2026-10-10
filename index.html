@@ -303,53 +303,76 @@
   .online-status .dot { width:6px; height:6px; border-radius:50%; background:currentColor; }
   .online-status:not(.offline) .dot { animation:pulse 1.5s infinite; }
 
-  .badges-summary { display:flex; align-items:center; gap:16px; padding:14px; margin-bottom:12px;
-    background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2)); border-radius:14px; }
-  .badge-level-ring { position:relative; width:70px; height:70px; flex-shrink:0; }
-  .badge-level-ring svg { transform:rotate(-90deg); }
-  .badge-level-ring .bg { fill:none; stroke:var(--input-bg); stroke-width:6; }
-  .badge-level-ring .fg { fill:none; stroke:var(--accent); stroke-width:6; stroke-linecap:round; transition:stroke-dashoffset 1s ease-out; }
-  .badge-level-text { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-    font-size:1.3em; font-weight:700; color:var(--accent); }
-  .badge-info { flex:1; min-width:0; }
-  .badge-info .bi-title { font-weight:700; font-size:1em; margin-bottom:4px; }
-  .badge-info .bi-xp { font-size:.8em; color:var(--text-dim); }
-  .badge-info .bi-bar { width:100%; height:6px; border-radius:3px; background:var(--input-bg); overflow:hidden; margin-top:6px; }
-  .badge-info .bi-bar > div { height:100%; background:linear-gradient(90deg,var(--accent),var(--warning)); border-radius:3px; transition:width 1s; }
-  .badge-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
-
-  .steam-badge {
-    display:flex; flex-direction:column; align-items:center; justify-content:center;
-    gap:4px; padding:8px 6px; border-radius:12px; cursor:pointer;
+  /* ==== STEAM LEVEL CARD ==== */
+  .level-hero { display:flex; align-items:center; gap:18px; padding:18px;
     background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2));
-    border:2px solid var(--card-border);
-    position:relative; overflow:hidden; min-height:110px;
-    transition:transform .15s; animation:fadeIn .4s ease-out backwards;
-  }
-  .steam-badge:active { transform:scale(.94); }
-  .steam-badge::before { content:''; position:absolute; inset:0;
+    border-radius:16px; margin-bottom:14px; position:relative; overflow:hidden; }
+  .level-hero::before { content:''; position:absolute; inset:0;
+    background:radial-gradient(circle at 15% 20%, var(--accent), transparent 55%);
+    opacity:.18; pointer-events:none; }
+  .level-circle { position:relative; width:96px; height:96px; flex-shrink:0; z-index:1; }
+  .level-circle svg { transform:rotate(-90deg); }
+  .level-circle .lc-bg { fill:none; stroke:var(--input-bg); stroke-width:8; }
+  .level-circle .lc-fg { fill:none; stroke:url(#lvlGrad); stroke-width:8; stroke-linecap:round; transition:stroke-dashoffset 1.2s ease-out; }
+  .level-circle-inner { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0; }
+  .level-circle-num { font-size:1.9em; font-weight:800; line-height:1; color:var(--accent); }
+  .level-circle-lbl { font-size:.62em; color:var(--text-muted); text-transform:uppercase; letter-spacing:.5px; }
+  .level-meta { flex:1; min-width:0; position:relative; z-index:1; }
+  .level-meta-title { font-size:.85em; color:var(--text-dim); text-transform:uppercase; letter-spacing:.5px; margin-bottom:6px; }
+  .level-meta-bar { width:100%; height:10px; border-radius:5px; background:var(--input-bg); overflow:hidden; margin:8px 0; }
+  .level-meta-bar > div { height:100%; background:linear-gradient(90deg,var(--accent),var(--warning)); border-radius:5px; transition:width 1.2s ease-out; }
+  .level-meta-xp { font-size:.82em; color:var(--text); font-weight:600; }
+  .level-meta-xp b { color:var(--accent); }
+  .level-meta-sub { font-size:.72em; color:var(--text-muted); margin-top:4px; }
+
+  .badges-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:12px; }
+  @media (max-width:360px) { .badges-grid { grid-template-columns:repeat(3,1fr); } }
+  .badge-tile { display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+    gap:4px; padding:8px 4px; border-radius:12px; cursor:pointer;
+    background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2));
+    border:2px solid var(--card-border); position:relative; overflow:hidden;
+    min-height:92px; transition:transform .15s; }
+  .badge-tile:active { transform:scale(.94); }
+  .badge-tile::before { content:''; position:absolute; inset:0;
     background:radial-gradient(circle at 50% 0%, var(--tier-color, transparent), transparent 70%);
-    opacity:.25; pointer-events:none; }
-  .steam-badge[data-tier="grey"] { --tier-color:#888; border-color:#666; }
-  .steam-badge[data-tier="green"] { --tier-color:#2ecc71; border-color:#2ecc71; box-shadow:0 0 12px rgba(46,204,113,.3); }
-  .steam-badge[data-tier="blue"] { --tier-color:#3498db; border-color:#3498db; box-shadow:0 0 12px rgba(52,152,219,.4); }
-  .steam-badge[data-tier="purple"] { --tier-color:#9b59b6; border-color:#9b59b6; box-shadow:0 0 12px rgba(155,89,182,.5); }
-  .steam-badge[data-tier="gold"] { --tier-color:#f39c12; border-color:#f39c12; box-shadow:0 0 14px rgba(243,156,18,.6); }
-  .steam-badge-icon {
-    width:48px; height:48px; border-radius:8px; object-fit:cover; flex-shrink:0;
-    background:linear-gradient(135deg,var(--tier-color,#666),rgba(0,0,0,.3));
-    display:flex; align-items:center; justify-content:center;
-    font-size:1.8em; font-weight:700; color:#fff;
-  }
-  .steam-badge-id { font-size:.7em; color:var(--text-muted); position:absolute; top:6px; left:8px; font-weight:700; }
-  .steam-badge-lvl {
-    position:absolute; top:6px; right:6px;
-    background:linear-gradient(135deg,var(--tier-color,#666),rgba(0,0,0,.4));
-    color:#fff; font-size:.72em; font-weight:800;
-    padding:2px 8px; border-radius:10px; min-width:24px; text-align:center;
-    border:1px solid rgba(255,255,255,.3);
-  }
-  .steam-badge-xp { font-size:.62em; color:var(--text-muted); }
+    opacity:.22; pointer-events:none; }
+  .badge-tile[data-tier="grey"] { --tier-color:#888; border-color:#666; }
+  .badge-tile[data-tier="green"] { --tier-color:#2ecc71; border-color:#2ecc71; box-shadow:0 0 10px rgba(46,204,113,.3); }
+  .badge-tile[data-tier="blue"] { --tier-color:#3498db; border-color:#3498db; box-shadow:0 0 10px rgba(52,152,219,.4); }
+  .badge-tile[data-tier="purple"] { --tier-color:#9b59b6; border-color:#9b59b6; box-shadow:0 0 10px rgba(155,89,182,.5); }
+  .badge-tile[data-tier="gold"] { --tier-color:#f39c12; border-color:#f39c12; box-shadow:0 0 12px rgba(243,156,18,.6); }
+  .badge-tile-icon { width:52px; height:52px; border-radius:8px; object-fit:cover; flex-shrink:0; background:rgba(0,0,0,.3); z-index:1; }
+  .badge-tile-noicon { width:52px; height:52px; border-radius:8px; display:flex; align-items:center; justify-content:center;
+    background:linear-gradient(135deg,var(--tier-color,#666),rgba(0,0,0,.3)); font-size:1.6em; color:#fff; z-index:1; }
+  .badge-tile-name { font-size:.65em; color:var(--text-dim); text-align:center; line-height:1.1;
+    width:100%; overflow:hidden; text-overflow:ellipsis; display:-webkit-box;
+    -webkit-line-clamp:2; -webkit-box-orient:vertical; z-index:1; }
+  .badge-tile-lvl { position:absolute; top:4px; right:4px; background:rgba(0,0,0,.55); color:#fff;
+    font-size:.62em; font-weight:800; padding:1px 6px; border-radius:8px; z-index:2; }
+  .awards-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:10px; }
+  .award-tile { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 4px;
+    border-radius:12px; background:linear-gradient(135deg,rgba(243,156,18,.15),rgba(230,126,34,.1));
+    border:1px solid rgba(243,156,18,.35); }
+  .award-tile img { width:44px; height:44px; border-radius:8px; object-fit:cover; background:rgba(0,0,0,.3); }
+  .award-tile-name { font-size:.62em; color:var(--warning); text-align:center; font-weight:600;
+    overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+
+  .stats-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:16px; }
+  .stat-item { background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2)); padding:14px 12px;
+    border-radius:12px; text-align:center; border:1px solid rgba(233,69,96,.1); }
+  .stat-value { font-size:1.5em; font-weight:700; color:var(--accent); line-height:1.1; }
+  .stat-label { font-size:.78em; color:var(--text-dim); margin-top:5px; text-transform:uppercase; letter-spacing:.5px; }
+
+  .profile-price { margin-top:12px; padding:12px 16px;
+    background:linear-gradient(135deg,rgba(243,156,18,.15),rgba(230,126,34,.1));
+    border:1px solid rgba(243,156,18,.3); border-radius:12px; text-align:center; }
+  .profile-price .pp-label { color:var(--text-dim); font-size:.78em; text-transform:uppercase; letter-spacing:.5px; }
+  .profile-price .pp-value { color:var(--warning); font-size:1.4em; font-weight:700; margin-top:4px; }
+  .profile-price .pp-sub { color:var(--text-muted); font-size:.75em; margin-top:4px; }
+
+  .vac-badge { display:inline-block; width:fit-content; padding:5px 12px; border-radius:14px; font-size:.75em; font-weight:600; }
+  .vac-badge.banned { background:linear-gradient(135deg,#e74c3c,#c0392b); color:#fff; box-shadow:0 0 10px rgba(231,76,60,.5); animation:pulse 2s infinite; }
+  .vac-badge.clean { background:linear-gradient(135deg,#2ecc71,#27ae60); color:#fff; box-shadow:0 0 10px rgba(46,204,113,.3); }
 
   .game-row, .plat-row, .rare-row, .inv-row, .wl-row, .friend-row, .goal-row {
     display:flex; justify-content:space-between; align-items:center;
@@ -358,7 +381,6 @@
   }
   .game-row:last-child, .plat-row:last-child, .rare-row:last-child,
   .inv-row:last-child, .wl-row:last-child, .friend-row:last-child, .goal-row:last-child { border-bottom:none; }
-
   .game-name, .inv-name, .wl-name { flex:1; margin-right:10px; word-break:break-word; font-size:.92em; color:var(--text); user-select:none; }
   .game-hours, .inv-price, .wl-price { color:var(--success); font-weight:600; white-space:nowrap; font-size:.88em; }
   .game-row.with-img { padding:8px 0; }
@@ -366,9 +388,6 @@
   .game-header-img { width:64px; height:30px; border-radius:4px; object-fit:cover; margin-right:10px; flex-shrink:0; background:var(--skeleton1); }
   .inv-icon { width:32px; height:32px; margin-right:10px; flex-shrink:0; object-fit:contain; }
   .inv-row { display:flex; align-items:center; }
-  .plat-name { color:var(--text); }
-  .plat-count { color:var(--success); font-weight:600; float:right; }
-  .plat-row { font-size:.9em; }
   .rare-game { color:var(--text-dim); font-size:.82em; }
   .rare-percent { color:var(--danger); font-weight:700; float:right; font-size:.9em; }
   .rare-row { font-size:.88em; }
@@ -431,23 +450,6 @@
   .info-line { color:var(--text-muted); text-align:center; padding:8px 0; font-size:.82em; }
   .error { color:var(--danger); text-align:center; padding:14px; background:rgba(231,76,60,.1); border:1px solid rgba(231,76,60,.3); border-radius:12px; margin-top:10px; }
   .spinner { border:3px solid rgba(42,42,74,.5); border-top:3px solid var(--accent); border-radius:50%; width:36px; height:36px; animation:spin 1s linear infinite; margin:30px auto; }
-
-  .stats-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:16px; }
-  .stat-item { background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2)); padding:14px 12px;
-    border-radius:12px; text-align:center; border:1px solid rgba(233,69,96,.1); }
-  .stat-value { font-size:1.5em; font-weight:700; color:var(--accent); line-height:1.1; }
-  .stat-label { font-size:.78em; color:var(--text-dim); margin-top:5px; text-transform:uppercase; letter-spacing:.5px; }
-
-  .profile-price { margin-top:12px; padding:12px 16px;
-    background:linear-gradient(135deg,rgba(243,156,18,.15),rgba(230,126,34,.1));
-    border:1px solid rgba(243,156,18,.3); border-radius:12px; text-align:center; }
-  .profile-price .pp-label { color:var(--text-dim); font-size:.78em; text-transform:uppercase; letter-spacing:.5px; }
-  .profile-price .pp-value { color:var(--warning); font-size:1.4em; font-weight:700; margin-top:4px; }
-  .profile-price .pp-sub { color:var(--text-muted); font-size:.75em; margin-top:4px; }
-
-  .vac-badge { display:inline-block; width:fit-content; padding:5px 12px; border-radius:14px; font-size:.75em; font-weight:600; }
-  .vac-badge.banned { background:linear-gradient(135deg,#e74c3c,#c0392b); color:#fff; box-shadow:0 0 10px rgba(231,76,60,.5); animation:pulse 2s infinite; }
-  .vac-badge.clean { background:linear-gradient(135deg,#2ecc71,#27ae60); color:#fff; box-shadow:0 0 10px rgba(46,204,113,.3); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -558,7 +560,7 @@
         <button class="secondary" id="watch-ach-btn" style="margin-top:0;font-size:13px;padding:10px">🏆 Достижения: выкл</button>
       </div>
       <div id="watch-info" class="info-line" style="padding:6px 0 0"></div>
-      <div style="margin-top:10px;font-size:.8em;color:var(--text-muted);text-align:center">👥 Следить за друзьями:</div>
+      <div style="margin-top:10px;font-size:.8em;color:var(--text-muted);text-align:center">👥 Следить за профилем:</div>
       <div style="margin-top:8px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
         <button class="secondary" id="fw-online-btn" style="margin-top:0;font-size:12px;padding:8px">🟢 Онлайн</button>
         <button class="secondary" id="fw-games-btn" style="margin-top:0;font-size:12px;padding:8px">🎮 Покупки</button>
@@ -569,9 +571,10 @@
       <button class="secondary" id="refresh-btn" style="margin-top:10px;width:100%">🔄 Обновить данные</button>
     </div>
 
-    <div class="card" data-section="badges" id="card-badges">
-      <div class="section-title">🏅 Значки Steam <span class="chevron">▼</span></div>
-      <div class="card-body"><div id="badges-content"><div class="skeleton"></div></div></div>
+    <!-- 🎖 УРОВЕНЬ STEAM (заменяет старую карточку Значки) -->
+    <div class="card" data-section="level" id="card-level">
+      <div class="section-title">🎖 Уровень Steam <span class="chevron">▼</span></div>
+      <div class="card-body"><div id="level-content"><div class="skeleton"></div></div></div>
     </div>
 
     <div class="card" data-section="shelf" id="card-shelf">
@@ -661,8 +664,9 @@
       <div class="card-body"><div id="rarity-content"><div class="skeleton"></div></div></div>
     </div>
 
+    <!-- 🏆 ИДЕАЛЬНЫЕ ДОСТИЖЕНИЯ (переименованные платины) -->
     <div class="card" data-section="plats" id="card-plats">
-      <div class="section-title">💎 Платины <span class="chevron">▼</span></div>
+      <div class="section-title">🏆 Идеальные достижения <span class="chevron">▼</span></div>
       <div class="card-body">
         <div id="plat-info" class="info-line"></div>
         <div id="plats-list"><div class="progress-bar"></div></div>
@@ -703,7 +707,7 @@
   <div class="tabbar-item" data-target="card-top-games"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h4M8 10v4M15 12h.01M18 12h.01"/></svg><span>Игры</span></div>
   <div class="tabbar-item" data-target="card-friends"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Друзья</span></div>
   <div class="tabbar-item" data-target="card-plats"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg><span>Ачивки</span></div>
-  <div class="tabbar-item" data-target="card-badges"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span>Значки</span></div>
+  <div class="tabbar-item" data-target="card-level"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span>Уровень</span></div>
 </div>
 
 <script>
@@ -997,13 +1001,17 @@ function openBadgeModal(b) {
   const c = document.getElementById('badge-modal-content');
   const tierColor = {grey:'#888', green:'#2ecc71', blue:'#3498db', purple:'#9b59b6', gold:'#f39c12'}[b.tier] || '#888';
   const tierName = {grey:'Обычный', green:'Необычный', blue:'Редкий', purple:'Эпический', gold:'Легендарный'}[b.tier] || '—';
+  const iconHtml = b.icon
+    ? `<img src="${escapeHtml(b.icon)}" style="width:120px;height:120px;object-fit:cover;border-radius:20px;margin:0 auto 16px;display:block;border:3px solid ${tierColor};box-shadow:0 0 30px ${tierColor}80;background:rgba(0,0,0,.3)">`
+    : `<div style="width:110px;height:110px;margin:0 auto 16px;border-radius:20px;background:linear-gradient(135deg,${tierColor},rgba(0,0,0,.4));display:flex;align-items:center;justify-content:center;font-size:3em;color:#fff;border:3px solid ${tierColor};box-shadow:0 0 30px ${tierColor}80">🎖️</div>`;
   c.innerHTML = `<div style="text-align:center">
-    <div style="width:110px;height:110px;margin:0 auto 16px;border-radius:20px;background:linear-gradient(135deg,${tierColor},rgba(0,0,0,.4));display:flex;align-items:center;justify-content:center;font-size:3em;color:#fff;border:3px solid ${tierColor};box-shadow:0 0 30px ${tierColor}80">🎖️</div>
-    <div style="font-size:1.3em;font-weight:800;margin-bottom:8px">Значок #${b.badgeid}</div>
+    ${iconHtml}
+    <div style="font-size:1.2em;font-weight:800;margin-bottom:8px;word-break:break-word">${escapeHtml(b.title || ('Badge #' + b.badgeid))}</div>
     <div style="display:inline-block;padding:4px 14px;border-radius:12px;background:${tierColor};color:#fff;font-size:.85em;font-weight:700;margin-bottom:16px">${tierName}</div>
     <div style="text-align:left;max-width:280px;margin:0 auto">
+      <div class="game-row"><span class="game-name">Значок #</span><span class="game-hours">${b.badgeid}</span></div>
       <div class="game-row"><span class="game-name">Уровень</span><span class="game-hours">${b.level}</span></div>
-      <div class="game-row"><span class="game-name">XP</span><span class="game-hours">${b.xp.toLocaleString('ru')}</span></div>
+      <div class="game-row"><span class="game-name">XP</span><span class="game-hours">${(b.xp||0).toLocaleString('ru')}</span></div>
       <div class="game-row"><span class="game-name">Редкость</span><span class="game-hours">${b.scarcity > 0 ? b.scarcity + '%' : '—'}</span></div>
     </div>
   </div>`;
@@ -1129,7 +1137,7 @@ document.addEventListener('touchmove', e => {
 document.addEventListener('touchend', e => {
   if (!swM) { swX = null; return; }
   const dx = e.changedTouches[0].clientX - swX;
-  const tabs = [{id:'top', top:true}, {id:'card-top-games'}, {id:'card-friends'}, {id:'card-plats'}, {id:'card-badges'}];
+  const tabs = [{id:'top', top:true}, {id:'card-top-games'}, {id:'card-friends'}, {id:'card-plats'}, {id:'card-level'}];
   let cur = 0; let md = Infinity;
   tabs.forEach((t, i) => {
     let el; if (t.top) el = document.querySelector('.container'); else el = document.getElementById(t.id);
@@ -1361,7 +1369,7 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
   document.getElementById('online-status').className = 'online-status offline';
   document.getElementById('online-status').innerHTML = '<span class="dot"></span><span>Загрузка...</span>';
 
-  ['badges-content','shelf-content','goals-content','friends-content','top-games','recent-content',
+  ['level-content','shelf-content','goals-content','friends-content','top-games','recent-content',
    'friends-top-content','inventory-content','wishlist-content','cs2-stats-content','rarity-content',
    'rare-list','genres-content','history-content'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = '<div class="skeleton"></div>'; });
   document.getElementById('plats-list').innerHTML = '<div class="progress-bar"></div>';
@@ -1494,45 +1502,88 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     }
     loadPrices();
 
-    registerLazy('badges-content', () => {
+    // ===== 🎖 УРОВЕНЬ STEAM =====
+    registerLazy('level-content', () => {
       callApi('/api/badges', {steam_id: sid}).then(b => {
-        const c = document.getElementById('badges-content');
-        if (!b.level && (!b.badges || b.badges.length === 0)) { morphTo(c, emptyState('Значки скрыты', '', 'lock')); return; }
-        const r = 28, circ = 2 * Math.PI * r, off = circ * (1 - (b.progress||0)/100);
-        let h = `<div class="badges-summary">
-          <div class="badge-level-ring">
-            <svg width="70" height="70" viewBox="0 0 70 70">
-              <circle class="bg" cx="35" cy="35" r="${r}"></circle>
-              <circle class="fg" cx="35" cy="35" r="${r}" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" data-offset="${off}"></circle>
+        const c = document.getElementById('level-content');
+        if (!b.level && (!b.badges || b.badges.length === 0)) {
+          morphTo(c, emptyState('Уровень скрыт', 'Профиль приватный или пусто', 'lock'));
+          return;
+        }
+        const r = 44, circ = 2 * Math.PI * r;
+        const off = circ * (1 - (b.progress || 0) / 100);
+        let h = `<svg width="0" height="0" style="position:absolute"><defs>
+          <linearGradient id="lvlGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="var(--accent)"/>
+            <stop offset="100%" stop-color="var(--warning)"/>
+          </linearGradient>
+        </defs></svg>`;
+
+        h += `<div class="level-hero">
+          <div class="level-circle">
+            <svg width="96" height="96" viewBox="0 0 96 96">
+              <circle class="lc-bg" cx="48" cy="48" r="${r}"></circle>
+              <circle class="lc-fg" cx="48" cy="48" r="${r}"
+                stroke-dasharray="${circ}" stroke-dashoffset="${circ}"
+                data-offset="${off}"></circle>
             </svg>
-            <div class="badge-level-text">${b.level}</div>
+            <div class="level-circle-inner">
+              <div class="level-circle-num">${b.level}</div>
+              <div class="level-circle-lbl">Уровень</div>
+            </div>
           </div>
-          <div class="badge-info">
-            <div class="bi-title">Уровень Steam</div>
-            <div class="bi-xp">XP: ${(b.xp||0).toLocaleString('ru')} • до след.: ${Math.max(0, b.xp_needed - b.xp_in_level).toLocaleString('ru')}</div>
-            <div class="bi-bar"><div style="width:0%" data-w="${b.progress||0}"></div></div>
-            <div style="font-size:.72em;color:var(--text-muted);margin-top:4px">Значков: <b>${b.badges_count}</b> • Всего XP: ${(b.total_xp||0).toLocaleString('ru')}</div>
+          <div class="level-meta">
+            <div class="level-meta-title">Прогресс до ${b.next_level} уровня</div>
+            <div class="level-meta-bar"><div style="width:0%" data-w="${b.progress || 0}"></div></div>
+            <div class="level-meta-xp"><b>${(b.xp_in_level||0).toLocaleString('ru')}</b> / ${(b.xp_needed||0).toLocaleString('ru')} XP</div>
+            <div class="level-meta-sub">Осталось: <b>${(b.xp_left||0).toLocaleString('ru')} XP</b></div>
+            <div class="level-meta-sub">Всего XP: <b>${(b.total_xp||0).toLocaleString('ru')}</b> • Значков: <b>${b.badges_count||0}</b></div>
           </div>
         </div>`;
-        if (b.badges?.length) {
-          h += `<div class="badge-grid">`;
-          b.badges.forEach((bg,i) => {
-            h += `<div class="steam-badge" data-badge="${i}" data-tier="${bg.tier}" style="animation-delay:${i*0.02}s">
-              <div class="steam-badge-id">#${bg.badgeid}</div>
-              <div class="steam-badge-lvl">${bg.level}</div>
-              <div class="steam-badge-icon">🎖️</div>
-              <div class="steam-badge-xp">${bg.xp.toLocaleString('ru')} XP</div>
+
+        if (b.awards && b.awards.length) {
+          h += `<div class="info-line" style="text-align:left;padding:12px 0 6px;font-weight:700;color:var(--warning)">🏅 Награды профиля (${b.awards.length})</div>`;
+          h += `<div class="awards-grid">`;
+          b.awards.forEach((a) => {
+            const iconHtml = a.icon
+              ? `<img src="${escapeHtml(a.icon)}" loading="lazy" onerror="this.style.display='none'">`
+              : `<div style="width:44px;height:44px;border-radius:8px;background:linear-gradient(135deg,#f39c12,#c47d0e);display:flex;align-items:center;justify-content:center;font-size:1.4em">🏅</div>`;
+            h += `<div class="award-tile" title="${escapeHtml(a.title)}">
+              ${iconHtml}
+              <div class="award-tile-name">${escapeHtml(a.title || ('#'+a.badgeid))}</div>
             </div>`;
           });
           h += `</div>`;
         }
+
+        if (b.badges && b.badges.length) {
+          h += `<div class="info-line" style="text-align:left;padding:14px 0 6px;font-weight:700;color:var(--warning)">🎖 Значки Steam (${b.badges.length})</div>`;
+          h += `<div class="badges-grid">`;
+          b.badges.forEach((bg, i) => {
+            const iconHtml = bg.icon
+              ? `<img class="badge-tile-icon" src="${escapeHtml(bg.icon)}" loading="lazy" onerror="this.style.display='none'">`
+              : `<div class="badge-tile-noicon">🎖️</div>`;
+            h += `<div class="badge-tile" data-badge="${i}" data-tier="${bg.tier}" style="animation:fadeIn .35s ease-out ${i*0.015}s backwards">
+              <div class="badge-tile-lvl">${bg.level}</div>
+              ${iconHtml}
+              <div class="badge-tile-name">${escapeHtml(bg.title || ('#'+bg.badgeid))}</div>
+            </div>`;
+          });
+          h += `</div>`;
+        }
+
         morphTo(c, h);
         setTimeout(() => {
-          const ring = c.querySelector('.badge-level-ring .fg'); if (ring) ring.style.strokeDashoffset = ring.dataset.offset;
-          const bar = c.querySelector('.badge-info .bi-bar > div'); if (bar) bar.style.width = bar.dataset.w + '%';
-          c.querySelectorAll('.steam-badge[data-badge]').forEach(t => t.addEventListener('click', () => openBadgeModal(b.badges[parseInt(t.dataset.badge)])));
-        }, 100);
-      }).catch(e => morphTo(document.getElementById('badges-content'), emptyState('Значки недоступны', e.message, 'lock')));
+          const ring = c.querySelector('.level-circle .lc-fg');
+          if (ring) ring.style.strokeDashoffset = ring.dataset.offset;
+          const bar = c.querySelector('.level-meta-bar > div');
+          if (bar) bar.style.width = bar.dataset.w + '%';
+          c.querySelectorAll('.badge-tile[data-badge]').forEach(t => {
+            t.addEventListener('click', () => openBadgeModal(b.badges[parseInt(t.dataset.badge)]));
+          });
+        }, 120);
+      }).catch(e => morphTo(document.getElementById('level-content'),
+        emptyState('Уровень недоступен', e.message, 'lock')));
     });
 
     registerLazy('shelf-content', () => {
@@ -1771,12 +1822,13 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       }).catch(e => morphTo(document.getElementById('rarity-content'), emptyState('Ошибка', e.message, 'ghost')));
     });
 
+    // ===== 🏆 ИДЕАЛЬНЫЕ ДОСТИЖЕНИЯ =====
     registerLazy('plats-list', () => {
       callApi('/api/achievements', {steam_id: sid}).then(a => {
         const c = document.getElementById('plats-list');
         const info = document.getElementById('plat-info');
-        info.innerHTML = `💎 Платин: <b>${a.platinums}</b> • Всего ачивок: ${a.total_achievements} • Просканировано: ${a.scanned_games}/${a.total_games}`;
-        if (!a.list?.length) { morphTo(c, emptyState('Платин нет', 'Пройди игру на 100%', 'ghost')); return; }
+        info.innerHTML = `💎 Платин: <b>${a.platinums}</b> • Всего ачивок: <b>${a.total_achievements}</b> • Просканировано: ${a.scanned_games}/${a.total_games}`;
+        if (!a.list?.length) { morphTo(c, emptyState('Идеальных достижений нет', 'Пройди игру на 100%', 'ghost')); return; }
         let h = '';
         a.list.forEach((p, i) => {
           const img = p.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${p.appid}/header.jpg` : '';
