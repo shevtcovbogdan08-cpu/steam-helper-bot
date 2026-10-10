@@ -191,7 +191,6 @@ def init_db():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_sid ON subscriptions(steam_id)")
 
         # 🧹 Миграция: удаляем старые записи friend_state от прежней логики
-        #    (когда friend_id был "другом друга", а не самим профилем)
         try:
             cur.execute("DELETE FROM friend_state WHERE friend_id != steam_id")
             deleted = cur.rowcount or 0
@@ -360,7 +359,7 @@ class SteamAPI:
         return res
 
     def get_player_achievements(self, sid, appid, retries=2):
-        """Возвращает (achievements, is_private). 403 = приватный профиль — тихо, без логов."""
+        """Возвращает (achievements, is_private). 403 = приватный — тихо."""
         for attempt in range(retries):
             try:
                 r = self._req(f"{self.BASE}/ISteamUserStats/GetPlayerAchievements/v1/",
@@ -376,7 +375,6 @@ class SteamAPI:
                     return [], False
                 ps = d.get("playerstats", {})
                 if ps.get("success") is False:
-                    # может быть "Profile is not public" или "нет ачивок у игры"
                     err = str(ps.get("error", "")).lower()
                     if "not public" in err or "private" in err:
                         return [], True
@@ -426,23 +424,41 @@ class SteamAPI:
             return None
 
     def _get_badges_icons_xml(self, sid):
-        """Парсит XML профиля для получения иконок значков и названий."""
+        """Парсит XML профиля. Использует community headers (не store)."""
         icons = {}
+        headers = {
+            "User-Agent": random.choice(USER_AGENTS),
+            "Accept": "application/xml, text/xml, */*",
+            "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
+            "Referer": f"https://steamcommunity.com/profiles/{sid}/badges",
+        }
         try:
-            r = _session.get(f"{self.COMMUNITY}/profiles/{sid}/badges",
-                             params={"l": "russian", "xml": "1"},
-                             timeout=15, headers=get_random_headers())
+            r = _session.get(
+                f"{self.COMMUNITY}/profiles/{sid}/badges",
+                params={"l": "russian", "xml": "1"},
+                timeout=15,
+                headers=headers,
+                allow_redirects=True,
+            )
+            log.info(f"🔎 badges XML {sid}: status={r.status_code}, len={len(r.content)}, ctype={r.headers.get('Content-Type','?')}")
+
             if r.status_code != 200:
+                log.warning(f"⚠️ badges XML {sid}: HTTP {r.status_code}")
                 return icons
+
             content = r.content
+            idx = content.find(b"<")
+            if idx < 0:
+                log.warning(f"⚠️ badges XML {sid}: не найдено '<'. head={content[:200]!r}")
+                return icons
+
             try:
-                root = ET.fromstring(content)
-            except ET.ParseError:
-                idx = content.find(b"<")
-                if idx > 0:
-                    root = ET.fromstring(content[idx:])
-                else:
-                    return icons
+                root = ET.fromstring(content[idx:])
+            except ET.ParseError as pe:
+                log.warning(f"⚠️ badges XML {sid}: parse error {pe}. head={content[:300]!r}")
+                return icons
+
+            count = 0
             for b in root.iter("badge"):
                 try:
                     bid = int(b.get("badgeid", 0) or 0)
@@ -452,18 +468,18 @@ class SteamAPI:
                     continue
                 icon_el = b.find("icon")
                 title_el = b.find("title")
-                xp_el = b.find("xp")
-                icons[bid] = {
-                    "icon": (icon_el.text or "").strip() if icon_el is not None else "",
-                    "title": (title_el.text or "").strip() if title_el is not None else "",
-                    "xp": int((xp_el.text or "0")) if (xp_el is not None and (xp_el.text or "").strip().isdigit()) else 0,
-                }
+                icon_url = (icon_el.text or "").strip() if (icon_el is not None and icon_el.text) else ""
+                title = (title_el.text or "").strip() if (title_el is not None and title_el.text) else ""
+                icons[bid] = {"icon": icon_url, "title": title}
+                count += 1
+
+            log.info(f"✅ badges XML {sid}: распарсено {count} значков (с иконкой: {sum(1 for v in icons.values() if v['icon'])})")
         except Exception as e:
-            log.warning(f"badges XML {sid}: {e}")
+            log.warning(f"⚠️ badges XML {sid}: exception {e}")
         return icons
 
     def get_badges_full(self, sid):
-        """Полные данные о значках: уровень, XP, значки с иконками, награды профиля."""
+        """Уровень, XP, значки с иконками (fallback CDN), награды профиля."""
         b = self.get_badges(sid)
         if not b:
             return None
@@ -476,6 +492,29 @@ class SteamAPI:
         xp_in_level = max(0, xp - xf)
         xp_for_level = max(1, xt - xf)
         progress = round(xp_in_level / xp_for_level * 100, 1) if xp_for_level else 0
+
+        CDN = "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/badges"
+
+        def _fallback_icon_url(bid, lvl, appid):
+            if bid == 1:
+                return f"{CDN}/1/{lvl}.png"
+            if bid == 2:
+                return f"{CDN}/2/{lvl}.png"
+            if bid == 3:
+                return f"{CDN}/3/1.png"
+            if bid == 4:
+                return f"{CDN}/4/1.png"
+            if bid == 5:
+                return f"{CDN}/5/1.png"
+            if bid == 6:
+                return f"{CDN}/6/1.png"
+            if bid == 7:
+                return f"{CDN}/7/1.png"
+            if bid == 8:
+                return f"{CDN}/8/1.png"
+            if appid:
+                return f"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{appid}/logo.png"
+            return ""
 
         badges_list = []
         for bd in b.get("badges", []) or []:
@@ -490,6 +529,10 @@ class SteamAPI:
             scarcity = int(bd.get("scarcity", 0) or 0)
             appid = int(bd.get("appid", 0) or 0)
             info = icons.get(bid, {})
+            icon_url = info.get("icon", "")
+            if not icon_url:
+                icon_url = _fallback_icon_url(bid, lvl, appid)
+
             if scarcity <= 0:
                 tier = "grey"
             elif scarcity < 5:
@@ -500,11 +543,18 @@ class SteamAPI:
                 tier = "blue"
             else:
                 tier = "green"
+
+            title = info.get("title", "") or (f"App {appid}" if appid else f"Badge #{bid}")
+            if bid == 1:
+                title = f"Уровень Steam {lvl}"
+            elif bid == 2:
+                title = f"Лет в Steam: {lvl}"
+
             badges_list.append({
                 "badgeid": bid, "level": lvl, "xp": xp_b,
                 "scarcity": scarcity, "appid": appid, "tier": tier,
-                "icon": info.get("icon", ""),
-                "title": info.get("title", "") or (f"App {appid}" if appid else f"Badge #{bid}"),
+                "icon": icon_url,
+                "title": title,
             })
 
         badges_list.sort(key=lambda x: (not bool(x["icon"]), -x["xp"], -x["level"]))
@@ -2055,7 +2105,6 @@ async def api_wishlist(request: Request):
 
 @app.post("/api/badges")
 async def api_badges(request: Request):
-    """Уровень, XP, значки с иконками, награды профиля."""
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
