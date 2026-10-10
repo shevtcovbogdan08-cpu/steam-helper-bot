@@ -303,7 +303,6 @@
   .online-status .dot { width:6px; height:6px; border-radius:50%; background:currentColor; }
   .online-status:not(.offline) .dot { animation:pulse 1.5s infinite; }
 
-  /* ==== STEAM LEVEL CARD ==== */
   .level-hero { display:flex; align-items:center; gap:18px; padding:18px;
     background:linear-gradient(135deg,var(--stat-bg1),var(--stat-bg2));
     border-radius:16px; margin-bottom:14px; position:relative; overflow:hidden; }
@@ -574,11 +573,6 @@
     <div class="card" data-section="level" id="card-level">
       <div class="section-title">🎖 Уровень Steam <span class="chevron">▼</span></div>
       <div class="card-body"><div id="level-content"><div class="skeleton"></div></div></div>
-    </div>
-
-    <div class="card" data-section="shelf" id="card-shelf">
-      <div class="section-title">🏆 Полка достижений <span class="chevron">▼</span></div>
-      <div class="card-body"><div id="shelf-content"><div class="skeleton"></div></div></div>
     </div>
 
     <div class="card" data-section="goals" id="card-goals">
@@ -917,54 +911,89 @@ function applyTgTheme() {
 if (tg?.onEvent) tg.onEvent('themeChanged', applyTgTheme);
 if (SETTINGS.tgTheme) applyTgTheme();
 
-/* === THEME PICKER (fixed) === */
+/* ============ BULLETPROOF TAP HANDLER ============ */
+function bindTap(el, fn) {
+  if (!el) return;
+  let handled = false;
+  const run = (e) => {
+    if (handled) return;
+    handled = true;
+    setTimeout(() => { handled = false; }, 400);
+    if (e) {
+      try { e.preventDefault(); } catch(_) {}
+      try { e.stopPropagation(); } catch(_) {}
+    }
+    try { fn(e); } catch(err) { console.error('tap err', err); }
+  };
+  el.addEventListener('touchend', run, {passive: false});
+  el.addEventListener('click', run);
+}
+
+/* ============ THEME PICKER ============ */
 const themeMenu = document.getElementById('theme-menu');
 const _themeBtn = document.getElementById('theme-picker');
 let _themeOpenedAt = 0;
-function openThemeMenu(e) {
-  if (e) { e.preventDefault(); e.stopPropagation(); }
+
+function openThemeMenu() {
   _themeOpenedAt = Date.now();
   haptic('light'); soundClick();
   themeMenu.classList.toggle('open');
 }
-_themeBtn.addEventListener('click', openThemeMenu);
+bindTap(_themeBtn, openThemeMenu);
+
 themeMenu.addEventListener('click', e => e.stopPropagation());
+
 document.addEventListener('click', (e) => {
-  if (Date.now() - _themeOpenedAt < 300) return;
+  if (Date.now() - _themeOpenedAt < 400) return;
   if (!themeMenu.contains(e.target) && !_themeBtn.contains(e.target)) {
     themeMenu.classList.remove('open');
   }
 }, true);
+
 document.querySelectorAll('.theme-menu-item').forEach(item => {
-  item.addEventListener('click', () => {
+  bindTap(item, () => {
     haptic('medium'); soundClick();
     const theme = item.dataset.theme;
-    if (theme === 'tg') { SETTINGS.tgTheme = true; saveSettings(SETTINGS); refreshSettingsUI(); applyTgTheme(); }
-    else { SETTINGS.tgTheme = false; saveSettings(SETTINGS); refreshSettingsUI(); withViewTransition(() => applyTheme(theme)); }
+    if (theme === 'tg') {
+      SETTINGS.tgTheme = true;
+      saveSettings(SETTINGS);
+      refreshSettingsUI();
+      applyTgTheme();
+    } else {
+      SETTINGS.tgTheme = false;
+      saveSettings(SETTINGS);
+      refreshSettingsUI();
+      withViewTransition(() => applyTheme(theme));
+    }
     themeMenu.classList.remove('open');
   });
 });
-document.getElementById('theme-toggle').addEventListener('click', (e) => {
-  e.stopPropagation();
+
+bindTap(document.getElementById('theme-toggle'), () => {
   haptic('medium'); soundClick();
   const cur = document.documentElement.getAttribute('data-theme');
   const next = cur === 'light' ? 'dark' : 'light';
-  SETTINGS.tgTheme = false; saveSettings(SETTINGS); refreshSettingsUI();
+  SETTINGS.tgTheme = false;
+  saveSettings(SETTINGS);
+  refreshSettingsUI();
   withViewTransition(() => applyTheme(next));
 });
 
-/* === SETTINGS MODAL (fixed) === */
+/* ============ SETTINGS MODAL ============ */
 const settingsModal = document.getElementById('settings-modal');
 const _settingsBtn = document.getElementById('settings-btn');
 let _settingsOpenedAt = 0;
-function openSettings(e) {
-  if (e) { e.preventDefault(); e.stopPropagation(); }
+
+function openSettings() {
   _settingsOpenedAt = Date.now();
   haptic('light'); soundClick();
   settingsModal.classList.add('open');
 }
-_settingsBtn.addEventListener('click', openSettings);
-settingsModal.addEventListener('click', e => { if (e.target === settingsModal) settingsModal.classList.remove('open'); });
+bindTap(_settingsBtn, openSettings);
+
+settingsModal.addEventListener('click', e => {
+  if (e.target === settingsModal) settingsModal.classList.remove('open');
+});
 
 function refreshSettingsUI() {
   document.getElementById('set-sound').classList.toggle('on', SETTINGS.sound);
@@ -1371,7 +1400,7 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
   document.getElementById('online-status').className = 'online-status offline';
   document.getElementById('online-status').innerHTML = '<span class="dot"></span><span>Загрузка...</span>';
 
-  ['level-content','shelf-content','goals-content','friends-content','top-games','recent-content',
+  ['level-content','goals-content','friends-content','top-games','recent-content',
    'friends-top-content','inventory-content','wishlist-content','cs2-stats-content','rarity-content',
    'rare-list','genres-content','history-content'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = '<div class="skeleton"></div>'; });
   document.getElementById('plats-list').innerHTML = '<div class="progress-bar"></div>';
@@ -1504,6 +1533,11 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     }
     loadPrices();
 
+    // Счётчик достижений (раньше заполнялся из «Полки»)
+    callApi('/api/achievements', {steam_id: sid}).then(a => {
+      animateNumber(document.getElementById('stat-ach'), a.total_achievements || 0);
+    }).catch(() => {});
+
     // ===== 🎖 УРОВЕНЬ STEAM =====
     registerLazy('level-content', () => {
       callApi('/api/badges', {steam_id: sid}).then(b => {
@@ -1586,23 +1620,6 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
         }, 120);
       }).catch(e => morphTo(document.getElementById('level-content'),
         emptyState('Уровень недоступен', e.message, 'lock')));
-    });
-
-    registerLazy('shelf-content', () => {
-      callApi('/api/achievements', {steam_id: sid}).then(a => {
-        const c = document.getElementById('shelf-content');
-        animateNumber(document.getElementById('stat-ach'), a.total_achievements);
-        if (!a.list?.length) { morphTo(c, emptyState('Полка пуста', 'Получи платину', 'ghost')); return; }
-        let h = '';
-        a.list.slice(0, 5).forEach((p,i) => {
-          const img = p.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${p.appid}/header.jpg` : '';
-          h += `<div class="game-row with-img" style="animation-delay:${i*0.05}s">
-            <span class="game-name" data-copy="${escapeHtml(p.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : '<span style="font-size:1.5em;margin-right:8px">💎</span>'}${escapeHtml(p.name)}</span>
-            <span class="game-hours">${p.achieved}/${p.total} 💎</span></div>`;
-        });
-        morphTo(c, h);
-        setTimeout(() => { c.querySelectorAll('.game-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
-      }).catch(() => morphTo(document.getElementById('shelf-content'), emptyState('Ошибка', '', 'ghost')));
     });
 
     registerLazy('goals-content', () => {
