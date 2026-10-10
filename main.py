@@ -1,5 +1,6 @@
 """Steam Mini App."""
 import asyncio, os, time, random, sqlite3, logging, threading, json as _json, csv, io
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
@@ -397,6 +398,112 @@ class SteamAPI:
             }
         except Exception:
             return None
+
+    def _get_badges_icons_xml(self, sid):
+        """Парсит XML профиля для получения иконок значков и названий."""
+        icons = {}
+        try:
+            r = _session.get(f"{self.COMMUNITY}/profiles/{sid}/badges",
+                             params={"l": "russian", "xml": "1"},
+                             timeout=15, headers=get_random_headers())
+            if r.status_code != 200:
+                return icons
+            # Отрезаем возможный префикс от BOM
+            content = r.content
+            try:
+                root = ET.fromstring(content)
+            except ET.ParseError:
+                # Иногда есть мусор до XML — найдём первый '<'
+                idx = content.find(b"<")
+                if idx > 0:
+                    root = ET.fromstring(content[idx:])
+                else:
+                    return icons
+            for b in root.iter("badge"):
+                try:
+                    bid = int(b.get("badgeid", 0) or 0)
+                except ValueError:
+                    continue
+                if bid <= 0:
+                    continue
+                icon_el = b.find("icon")
+                title_el = b.find("title")
+                xp_el = b.find("xp")
+                icons[bid] = {
+                    "icon": (icon_el.text or "").strip() if icon_el is not None else "",
+                    "title": (title_el.text or "").strip() if title_el is not None else "",
+                    "xp": int((xp_el.text or "0")) if (xp_el is not None and (xp_el.text or "").strip().isdigit()) else 0,
+                }
+        except Exception as e:
+            log.warning(f"badges XML {sid}: {e}")
+        return icons
+
+    def get_badges_full(self, sid):
+        """Полные данные о значках профиля: уровень, XP, список с иконками."""
+        b = self.get_badges(sid)
+        if not b:
+            return None
+        icons = self._get_badges_icons_xml(sid)
+
+        level = int(b.get("player_level", 0) or 0)
+        xp = int(b.get("player_xp", 0) or 0)
+        xf = int(b.get("xp_needed_current_level", 0) or 0)
+        xt = int(b.get("xp_needed_to_level_up", 0) or 0)
+        xp_in_level = max(0, xp - xf)
+        xp_for_level = max(1, xt - xf)
+        progress = round(xp_in_level / xp_for_level * 100, 1) if xp_for_level else 0
+
+        badges_list = []
+        for bd in b.get("badges", []) or []:
+            try:
+                bid = int(bd.get("badgeid", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if bid <= 0:
+                continue
+            lvl = int(bd.get("level", 1) or 1)
+            xp_b = int(bd.get("xp", 0) or 0)
+            scarcity = int(bd.get("scarcity", 0) or 0)
+            appid = int(bd.get("appid", 0) or 0)
+            info = icons.get(bid, {})
+            # tier по scarcity
+            if scarcity <= 0:
+                tier = "grey"
+            elif scarcity < 5:
+                tier = "gold"
+            elif scarcity < 15:
+                tier = "purple"
+            elif scarcity < 30:
+                tier = "blue"
+            else:
+                tier = "green"
+            badges_list.append({
+                "badgeid": bid, "level": lvl, "xp": xp_b,
+                "scarcity": scarcity, "appid": appid, "tier": tier,
+                "icon": info.get("icon", ""),
+                "title": info.get("title", "") or (f"App {appid}" if appid else f"Badge #{bid}"),
+            })
+
+        # Значки с иконками идут вперёд, потом по XP
+        badges_list.sort(key=lambda x: (not bool(x["icon"]), -x["xp"], -x["level"]))
+        total_xp = sum(x["xp"] for x in badges_list)
+
+        # Награды профиля (Steam Awards = badgeid 4, 8, 12, ...)
+        awards_ids = {4, 8, 12, 13, 14, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33}
+        awards = [x for x in badges_list if x["badgeid"] in awards_ids]
+
+        return {
+            "level": level, "xp": xp,
+            "xp_in_level": xp_in_level,
+            "xp_needed": xp_for_level,
+            "xp_left": max(0, xp_for_level - xp_in_level),
+            "progress": progress,
+            "next_level": level + 1,
+            "badges_count": len(badges_list),
+            "total_xp": total_xp,
+            "badges": badges_list[:60],
+            "awards": awards[:20],
+        }
 
     def _price_from(self, pi):
         if not pi:
@@ -1067,6 +1174,7 @@ async def monitor_subscriptions():
 
 
 async def friend_watch_loop():
+    """Следит ТОЛЬКО за выбранным профилем, а не за его друзьями."""
     log.info(f"Friend-watch: {FAST_INTERVAL}с")
     await asyncio.sleep(30)
     while True:
@@ -1078,52 +1186,50 @@ async def friend_watch_loop():
             by_steam = {}
             for f in fw:
                 by_steam.setdefault(f["steam_id"], []).append(f)
-            for owner_sid, watchers in by_steam.items():
+            for sid, watchers in by_steam.items():
                 try:
-                    friends, _ = await asyncio.to_thread(api.get_friend_list, owner_sid)
-                    if not friends:
+                    # Получаем профиль ТОЛЬКО этого sid
+                    profiles = await asyncio.to_thread(api.get_friend_summaries, [sid])
+                    if not profiles:
                         continue
-                    friend_ids = [x["steamid"] for x in friends]
-                    profiles = await asyncio.to_thread(api.get_friend_summaries, friend_ids)
+                    p = profiles[0]
+                    new_state = p.get("personastate", 0)
+                    new_game = p.get("gameextrainfo", "") or ""
+                    personaname = p.get("personaname", "—")
                     for watcher in watchers:
                         cid = watcher["chat_id"]
-                        for p in profiles:
-                            fid = p.get("steamid")
-                            if not fid:
-                                continue
-                            new_state = p.get("personastate", 0)
-                            new_game = p.get("gameextrainfo", "") or ""
-                            prev = await asyncio.to_thread(lambda: db_query(
-                                "SELECT * FROM friend_state WHERE chat_id=? AND steam_id=? AND friend_id=?",
-                                (cid, owner_sid, fid), fetch=True))
-                            prev_state = prev[0] if prev else None
-                            if watcher["watch_online"] and prev_state is not None:
-                                old_state = prev_state["personastate"] or 0
-                                old_game = prev_state["game"] or ""
-                                if old_state == 0 and new_state == 1 and not new_game:
-                                    await bot.send_message(cid,
-                                        f"🟢 <b>{p.get('personaname', '—')}</b> зашёл в Steam")
-                                if new_game and new_game != old_game:
-                                    await bot.send_message(cid,
-                                        f"🎮 <b>{p.get('personaname', '—')}</b> играет в <i>{new_game}</i>")
-                                if old_game and not new_game:
-                                    await bot.send_message(cid,
-                                        f"⏹ <b>{p.get('personaname', '—')}</b> вышел из <i>{old_game}</i>")
-                            await asyncio.to_thread(lambda: db_query("""
-                                INSERT INTO friend_state (chat_id, steam_id, friend_id, personastate, game, updated_at)
-                                VALUES (?, ?, ?, ?, ?, ?)
-                                ON CONFLICT(chat_id, steam_id, friend_id) DO UPDATE SET
-                                    personastate=excluded.personastate, game=excluded.game,
-                                    updated_at=excluded.updated_at
-                            """, (cid, owner_sid, fid, new_state, new_game, int(time.time()))))
+                        prev = await asyncio.to_thread(lambda: db_query(
+                            "SELECT * FROM friend_state WHERE chat_id=? AND steam_id=? AND friend_id=?",
+                            (cid, sid, sid), fetch=True))
+                        prev_state = prev[0] if prev else None
+                        if watcher["watch_online"] and prev_state is not None:
+                            old_state = prev_state["personastate"] or 0
+                            old_game = prev_state["game"] or ""
+                            if old_state == 0 and new_state == 1 and not new_game:
+                                await bot.send_message(cid,
+                                    f"🟢 <b>{personaname}</b> зашёл в Steam")
+                            if new_game and new_game != old_game:
+                                await bot.send_message(cid,
+                                    f"🎮 <b>{personaname}</b> играет в <i>{new_game}</i>")
+                            if old_game and not new_game:
+                                await bot.send_message(cid,
+                                    f"⏹ <b>{personaname}</b> вышел из <i>{old_game}</i>")
+                        await asyncio.to_thread(lambda: db_query("""
+                            INSERT INTO friend_state (chat_id, steam_id, friend_id, personastate, game, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(chat_id, steam_id, friend_id) DO UPDATE SET
+                                personastate=excluded.personastate, game=excluded.game,
+                                updated_at=excluded.updated_at
+                        """, (cid, sid, sid, new_state, new_game, int(time.time()))))
                 except Exception as e:
-                    log.warning(f"FW {owner_sid}: {e}")
+                    log.warning(f"FW {sid}: {e}")
         except Exception as e:
             log.error(f"FW: {e}")
         await asyncio.sleep(FAST_INTERVAL)
 
 
 async def friend_library_loop():
+    """Покупки/ачивки ТОЛЬКО для выбранного профиля."""
     log.info(f"Friend-lib: {SLOW_INTERVAL}с")
     await asyncio.sleep(60)
     while True:
@@ -1136,59 +1242,55 @@ async def friend_library_loop():
             by_steam = {}
             for f in fw:
                 by_steam.setdefault(f["steam_id"], []).append(f)
-            for owner_sid, watchers in by_steam.items():
+            for sid, watchers in by_steam.items():
                 try:
-                    friends, _ = await asyncio.to_thread(api.get_friend_list, owner_sid)
-                    if not friends:
+                    profiles = await asyncio.to_thread(api.get_friend_summaries, [sid])
+                    if not profiles:
                         continue
-                    friend_ids = [x["steamid"] for x in friends][:30]
-                    profiles = await asyncio.to_thread(api.get_friend_summaries, friend_ids)
-                    for p in profiles:
-                        fid = p.get("steamid")
-                        if not fid:
-                            continue
-                        try:
-                            games, gc = await asyncio.to_thread(api.get_owned_games, fid)
-                        except Exception:
-                            continue
-                        gc = gc or 0
-                        ac = None
-                        if any(w["watch_ach"] for w in watchers) and games:
-                            top = sorted([g for g in games if g.get("appid")],
-                                         key=lambda g: g.get("playtime_forever", 0), reverse=True)[:10]
+                    p = profiles[0]
+                    personaname = p.get("personaname", "—")
+                    try:
+                        games, gc = await asyncio.to_thread(api.get_owned_games, sid)
+                    except Exception:
+                        continue
+                    gc = gc or 0
+                    ac = None
+                    if any(w["watch_ach"] for w in watchers) and games:
+                        top = sorted([g for g in games if g.get("appid")],
+                                     key=lambda g: g.get("playtime_forever", 0), reverse=True)[:10]
 
-                            def c_ach(g):
-                                try:
-                                    achs = api.get_player_achievements(fid, g["appid"])
-                                    return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
-                                except Exception:
-                                    return 0
+                        def c_ach(g):
+                            try:
+                                achs = api.get_player_achievements(sid, g["appid"])
+                                return sum(1 for a in achs if a.get("achieved") in (1, True, "1"))
+                            except Exception:
+                                return 0
 
-                            with ThreadPoolExecutor(max_workers=5) as ex:
-                                ac = sum(ex.map(c_ach, top))
-                        for w in watchers:
-                            cid = w["chat_id"]
-                            prev = await asyncio.to_thread(lambda: db_query(
-                                "SELECT * FROM friend_state WHERE chat_id=? AND steam_id=? AND friend_id=?",
-                                (cid, owner_sid, fid), fetch=True))
-                            ps = prev[0] if prev else None
-                            if ps and w["watch_games"] and (ps["games_count"] or 0) and gc > ps["games_count"]:
-                                diff = gc - ps["games_count"]
-                                await bot.send_message(cid,
-                                    f"🎮 <b>{p.get('personaname', '—')}</b> купил(а) <b>{diff}</b> игр(ы)\nВсего: {gc}")
-                            if ps and w["watch_ach"] and ac is not None and (ps["ach_count"] or 0) and ac > ps["ach_count"]:
-                                diff = ac - ps["ach_count"]
-                                await bot.send_message(cid,
-                                    f"🏆 <b>{p.get('personaname', '—')}</b> +{diff} достижений\nВсего: {ac}")
-                            await asyncio.to_thread(lambda: db_query("""
-                                INSERT INTO friend_state (chat_id, steam_id, friend_id, games_count, ach_count, updated_at)
-                                VALUES (?, ?, ?, ?, ?, ?)
-                                ON CONFLICT(chat_id, steam_id, friend_id) DO UPDATE SET
-                                    games_count=excluded.games_count, ach_count=excluded.ach_count,
-                                    updated_at=excluded.updated_at
-                            """, (cid, owner_sid, fid, gc, ac or 0, int(time.time()))))
+                        with ThreadPoolExecutor(max_workers=5) as ex:
+                            ac = sum(ex.map(c_ach, top))
+                    for w in watchers:
+                        cid = w["chat_id"]
+                        prev = await asyncio.to_thread(lambda: db_query(
+                            "SELECT * FROM friend_state WHERE chat_id=? AND steam_id=? AND friend_id=?",
+                            (cid, sid, sid), fetch=True))
+                        ps = prev[0] if prev else None
+                        if ps and w["watch_games"] and (ps["games_count"] or 0) and gc > ps["games_count"]:
+                            diff = gc - ps["games_count"]
+                            await bot.send_message(cid,
+                                f"🎮 <b>{personaname}</b> купил(а) <b>{diff}</b> игр(ы)\nВсего: {gc}")
+                        if ps and w["watch_ach"] and ac is not None and (ps["ach_count"] or 0) and ac > ps["ach_count"]:
+                            diff = ac - ps["ach_count"]
+                            await bot.send_message(cid,
+                                f"🏆 <b>{personaname}</b> +{diff} достижений\nВсего: {ac}")
+                        await asyncio.to_thread(lambda: db_query("""
+                            INSERT INTO friend_state (chat_id, steam_id, friend_id, games_count, ach_count, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(chat_id, steam_id, friend_id) DO UPDATE SET
+                                games_count=excluded.games_count, ach_count=excluded.ach_count,
+                                updated_at=excluded.updated_at
+                        """, (cid, sid, sid, gc, ac or 0, int(time.time()))))
                 except Exception as e:
-                    log.warning(f"FL {owner_sid}: {e}")
+                    log.warning(f"FL {sid}: {e}")
         except Exception as e:
             log.error(f"FL: {e}")
         await asyncio.sleep(SLOW_INTERVAL)
@@ -1917,36 +2019,24 @@ async def api_wishlist(request: Request):
 
 @app.post("/api/badges")
 async def api_badges(request: Request):
+    """Новый формат: уровень, XP, значки с иконками, награды."""
     try:
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         if not sid:
             raise HTTPException(400, "steam_id обязателен")
-        b = await asyncio.to_thread(api.get_badges, sid) or {}
-        level = b.get("player_level", 0)
-        xp = b.get("player_xp", 0)
-        xf = b.get("xp_needed_current_level", 0)
-        xt = b.get("xp_needed_to_level_up", 0)
-        xin = max(0, xp - xf)
-        xn = max(1, xt - xf)
-        pct = round(xin / xn * 100, 1) if xn else 0
-        badges = []
-        for bd in b.get("badges", []) or []:
-            bid = int(bd.get("badgeid", 0) or 0)
-            if bid <= 0:
-                continue
-            lvl = int(bd.get("level", 1) or 1)
-            xp_b = int(bd.get("xp", 0) or 0)
-            scarcity = int(bd.get("scarcity", 0) or 0)
-            tier = "grey" if lvl <= 1 else "green" if lvl <= 2 else "blue" if lvl <= 3 else "purple" if lvl <= 4 else "gold"
-            badges.append({"badgeid": bid, "level": lvl, "xp": xp_b, "scarcity": scarcity, "tier": tier})
-        badges.sort(key=lambda x: (x["xp"], x["level"]), reverse=True)
-        return JSONResponse({"level": level, "xp": xp, "xp_in_level": xin, "xp_needed": xn,
-                              "progress": pct, "badges_count": len(badges),
-                              "total_xp": sum(b["xp"] for b in badges), "badges": badges[:40]})
+        b = await asyncio.to_thread(api.get_badges_full, sid)
+        if not b:
+            return JSONResponse({
+                "level": 0, "xp": 0, "xp_in_level": 0, "xp_needed": 1,
+                "xp_left": 1, "progress": 0, "next_level": 1,
+                "badges_count": 0, "total_xp": 0, "badges": [], "awards": []
+            })
+        return JSONResponse(b)
     except HTTPException:
         raise
     except Exception as e:
+        log.exception("badges")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
