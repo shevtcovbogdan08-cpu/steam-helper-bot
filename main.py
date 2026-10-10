@@ -31,14 +31,14 @@ DISCOUNT_INTERVAL = int(os.getenv("DISCOUNT_INTERVAL", "86400"))
 
 REGIONS_ORDER = ["ru", "kz", "us"]
 DB_FILE = "steam_monitor.db"
-MAX_GAMES_PER_PROFILE  = 2000
-MAX_STEAMSPY_PER_BATCH = 200
-MAX_ACH_SCAN           = 500
+MAX_GAMES_PER_PROFILE  = 3000
+MAX_STEAMSPY_PER_BATCH = 300
+MAX_ACH_SCAN           = 2000
 
-# ====== RATE LIMITER (120/мин) ======
+# ====== RATE LIMITER ======
 _rate_lock = threading.Lock()
 _rate_window = []
-RATE_LIMIT_PER_MIN = 120
+RATE_LIMIT_PER_MIN = 150
 RATE_LIMIT_WINDOW = 60
 
 
@@ -86,8 +86,7 @@ def _mark_steam_blocked(seconds=STEAM_BLOCK_SECONDS):
         if now < _steam_block_until:
             return False
         _steam_block_until = now + seconds
-        log.error(f"🚫 Steam API ЗАБЛОКИРОВАН (WAF). Пауза {seconds // 60} мин. "
-                  f"Возобновление {datetime.fromtimestamp(_steam_block_until).strftime('%H:%M:%S')}")
+        log.error(f"🚫 Steam API ЗАБЛОКИРОВАН (WAF). Пауза {seconds // 60} мин.")
         return True
 
 
@@ -119,7 +118,7 @@ def _limit_games(games, sid=""):
     if not games:
         return games
     if len(games) > MAX_GAMES_PER_PROFILE:
-        log.warning(f"⚠️ {sid}: {len(games)} игр — обрезаю")
+        log.warning(f"⚠️ {sid}: {len(games)} игр — обрезаю до {MAX_GAMES_PER_PROFILE}")
         return sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:MAX_GAMES_PER_PROFILE]
     return games
 
@@ -141,7 +140,6 @@ class StoreCircuitBreaker:
             self.consecutive_429 += 1
             if self.consecutive_429 >= self.threshold and time.time() >= self.blocked_until:
                 self.blocked_until = time.time() + self.cooldown
-                log.warning(f"⚠️ Store API → SteamSpy на {self.cooldown // 60} мин")
                 self.consecutive_429 = 0
 
     def record_ok(self):
@@ -169,7 +167,7 @@ def blocked_response(msg="Steam временно недоступен. Попр�
 
 
 _session = requests.Session()
-_adapter = _RateLimitedAdapter(pool_connections=16, pool_maxsize=16, max_retries=1)
+_adapter = _RateLimitedAdapter(pool_connections=32, pool_maxsize=32, max_retries=1)
 _session.mount("https://", _adapter)
 _session.mount("http://", _adapter)
 
@@ -269,8 +267,8 @@ def init_db():
             deleted = cur.rowcount or 0
             if deleted > 0:
                 log.info(f"🧹 Очищено старых записей friend_state: {deleted}")
-        except Exception as e:
-            log.warning(f"friend_state cleanup: {e}")
+        except Exception:
+            pass
         conn.commit()
         conn.close()
         log.info("БД готова")
@@ -311,6 +309,7 @@ _SCAN_TTL  = 48 * 3600
 _rates_cache = {"ts": 0, "usd_to_rub": 95.0, "kzt_to_rub": 0.20, "eur_to_rub": 100.0}
 
 _MAX_PRICES_LOADING = set()
+_ach_scan_running = set()
 _scan_progress = {}
 
 
@@ -752,7 +751,7 @@ class SteamAPI:
                     for appid, (price, is_free) in got.items():
                         out[appid] = (price, is_free, cc)
                     if idx < len(chunks) - 1 and not _store_breaker.is_blocked():
-                        time.sleep(2.0)
+                        time.sleep(1.5)
         still = [a for a in appids if a not in out]
         if len(still) > MAX_STEAMSPY_PER_BATCH:
             still = still[:MAX_STEAMSPY_PER_BATCH]
@@ -766,7 +765,7 @@ class SteamAPI:
                     pass
                 return appid, 0.0, False
 
-            with ThreadPoolExecutor(max_workers=2) as ex:
+            with ThreadPoolExecutor(max_workers=3) as ex:
                 for appid, price, is_free in ex.map(fetch_spy, still):
                     out[appid] = (price, is_free, "steamspy")
                     _price_cache[appid] = (price, is_free, time.time())
@@ -894,32 +893,33 @@ _scan_cache = {}
 
 
 def scan_achievements_cached(steam_id, games, max_games=None):
-    key = f"scan_{steam_id}_{max_games or 'all'}"
+    """Если есть кэш — вернуть. Иначе — пустой результат, скан идёт в фоне."""
+    key = f"scan_{steam_id}_full"
     v = _scan_cache.get(key)
     if v and time.time() - v[0] < _SCAN_TTL:
         return v[1]
     dv = disk_cache_get(key, _SCAN_TTL)
     if dv is not None:
         _scan_cache[key] = (time.time(), dv)
-        _scan_progress[steam_id] = {"done": dv.get("scanned_games", 0),
-                                     "total": dv.get("scanned_games", 0), "finished": True}
         return dv
+    return {"platinums": [], "rare": [], "total_achievements": 0,
+            "per_game": {}, "scanned_games": 0, "status": "loading"}
 
+
+def _do_full_scan(steam_id, games):
     games = _limit_games(games, steam_id)
     all_games = [g for g in games if g.get("appid")]
-    played = sorted([g for g in all_games if g.get("playtime_forever", 0) >= 30],
+    played = sorted([g for g in all_games if g.get("playtime_forever", 0) > 0],
                     key=lambda g: g.get("playtime_forever", 0), reverse=True)
-    unplayed = [g for g in all_games if g.get("playtime_forever", 0) < 30][:200]
+    unplayed = [g for g in all_games if g.get("playtime_forever", 0) == 0]
     to_scan = played + unplayed
-    if max_games:
-        to_scan = to_scan[:max_games]
     if len(to_scan) > MAX_ACH_SCAN:
         to_scan = to_scan[:MAX_ACH_SCAN]
 
     _scan_progress[steam_id] = {"done": 0, "total": len(to_scan), "finished": False}
 
     result = {"platinums": [], "rare": [], "total_achievements": 0,
-              "per_game": {}, "scanned_games": 0}
+              "per_game": {}, "scanned_games": 0, "status": "ok"}
     private_hits = [0]
     stop_scan = [False]
     lock = threading.Lock()
@@ -933,13 +933,13 @@ def scan_achievements_cached(steam_id, games, max_games=None):
             achs, is_private = api.get_player_achievements(steam_id, appid, retries=1)
             with lock:
                 counter[0] += 1
-                _scan_progress[steam_id]["done"] = counter[0]
+                if counter[0] % 20 == 0:
+                    _scan_progress[steam_id]["done"] = counter[0]
             if is_private:
                 with lock:
                     private_hits[0] += 1
-                    if private_hits[0] >= 20:
+                    if private_hits[0] >= 100:
                         stop_scan[0] = True
-                        log.info(f"🔒 {steam_id}: достижения закрыты, скан прерван")
                 return None
             else:
                 with lock:
@@ -947,7 +947,8 @@ def scan_achievements_cached(steam_id, games, max_games=None):
             if not achs:
                 return None
             al = [a for a in achs if a.get("achieved") in (1, True, "1")]
-            achieved = len(al); total = len(achs)
+            achieved = len(al)
+            total = len(achs)
             is_plat = total > 0 and achieved == total
             rare_local = []
             if 0 < achieved < total and not _steam_is_blocked():
@@ -973,7 +974,7 @@ def scan_achievements_cached(steam_id, games, max_games=None):
         except Exception:
             return None
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=12) as ex:
         for r in ex.map(process, to_scan):
             if not r:
                 continue
@@ -987,10 +988,65 @@ def scan_achievements_cached(steam_id, games, max_games=None):
             result["rare"].extend(r["rare"])
     result["platinums"].sort(key=lambda x: x["hours"], reverse=True)
     result["rare"].sort(key=lambda x: x["percent"])
-    _scan_cache[key] = (time.time(), result)
-    disk_cache_set(key, result)
-    _scan_progress[steam_id]["finished"] = True
+    _scan_progress[steam_id] = {"done": len(to_scan), "total": len(to_scan), "finished": True}
     return result
+
+
+async def _scan_achievements_background(steam_id: str, games: list):
+    key = f"scan_{steam_id}_full"
+    try:
+        result = await asyncio.to_thread(_do_full_scan, steam_id, games)
+        disk_cache_set(key, result)
+        _scan_cache[key] = (time.time(), result)
+        log.info(f"✅ Скан {steam_id}: {result['scanned_games']} игр, "
+                 f"{result['total_achievements']} ачивок, {len(result['platinums'])} платин")
+    except Exception as e:
+        log.warning(f"⚠️ Скан {steam_id} упал: {e}")
+    finally:
+        _ach_scan_running.discard(steam_id)
+
+
+async def _load_prices_background(sid: str, appids: list):
+    try:
+        log.info(f"💰 Начинаю загрузку цен для {sid}: {len(appids)} игр")
+        priority_appids = appids[:150]
+        rest_appids = appids[150:]
+
+        prices_priority = await asyncio.to_thread(api.get_game_prices_batch, priority_appids)
+        total = 0.0; pr = fr = un = 0
+        for appid in priority_appids:
+            p, f, _ = prices_priority.get(appid, (0.0, False, None))
+            if f: fr += 1
+            elif p > 0: total += p; pr += 1
+            else: un += 1
+
+        partial = {"total_rub": round(total, 2), "priced": pr, "free": fr,
+                   "unavailable": un, "checked": len(priority_appids),
+                   "hint": f"⏳ Ещё {len(rest_appids)} игр..."}
+        disk_cache_set(f"prices_partial_{sid}", partial)
+
+        if rest_appids and not _steam_is_blocked():
+            prices_rest = await asyncio.to_thread(api.get_game_prices_batch, rest_appids)
+            for appid in rest_appids:
+                p, f, _ = prices_rest.get(appid, (0.0, False, None))
+                if f: fr += 1
+                elif p > 0: total += p; pr += 1
+                else: un += 1
+
+        hint = None
+        if _store_breaker.is_blocked() and pr > 0:
+            hint = "Store API недоступен — SteamSpy"
+        if _steam_is_blocked() and pr == 0:
+            hint = "🚫 Steam WAF"
+
+        result = {"total_rub": round(total, 2), "priced": pr, "free": fr,
+                  "unavailable": un, "checked": len(appids), "hint": hint}
+        disk_cache_set(f"prices_full_{sid}", result)
+        log.info(f"✅ Цены для {sid}: {round(total,2)}₽ ({pr} платных)")
+    except Exception as e:
+        log.warning(f"⚠️ Цены {sid}: {e}")
+    finally:
+        _MAX_PRICES_LOADING.discard(sid)
 
 
 # ============ BOT ============
@@ -1007,20 +1063,13 @@ def kb_webapp():
 async def cmd_start(message: Message):
     await message.answer(
         "👋 <b>Steam Stats</b>\n\nСтатистика любого профиля Steam.\n\n"
-        "🔔 Присылаю:\n• 🛡 VAC-баны\n• 🏆 Достижения\n"
-        "• 🎮 Профиль: онлайн/покупки/ачивки\n• 💰 Скидки wishlist\n• 📬 Дайджест в 10:00\n\n"
-        "📋 Команды:\n/help — помощь\n/my_watch — подписки\n/stats\n"
-        "/top_games [id]\n/price [id]\n/find [ник]\n/settings",
+        "📋 Команды:\n/help\n/my_watch\n/stats\n/top_games [id]\n/price [id]\n/find [ник]\n/settings",
         reply_markup=kb_webapp())
 
 
 @dp.message(Command("help"))
 async def cmd_help(message: Message):
-    await message.answer(
-        "📖 <b>Помощь</b>\n\n/my_watch — подписки\n/stats — статистика\n"
-        "/top_games [id] — топ игр\n/price [id] — стоимость\n"
-        "/find [ник] — поиск\n/digest_on / /digest_off\n/stop",
-        reply_markup=kb_webapp())
+    await message.answer("/my_watch\n/stats\n/top_games [id]\n/price [id]\n/find [ник]\n/digest_on / /digest_off\n/stop", reply_markup=kb_webapp())
 
 
 @dp.message(Command("stats"))
@@ -1030,11 +1079,7 @@ async def cmd_stats(message: Message):
     digs = db_query("SELECT digest FROM user_settings WHERE chat_id=?", (message.chat.id,), fetch=True)
     d = "вкл ✅" if (digs and digs[0]["digest"]) else "выкл ❌"
     b = "🚫 ДА" if _steam_is_blocked() else "✅ Нет"
-    await message.answer(
-        f"📊 <b>Статистика</b>\n\n🔔 Профилей: <b>{subs[0]['c'] if subs else 0}</b>\n"
-        f"👥 Слежу за: <b>{fw[0]['c'] if fw else 0}</b>\n📬 Дайджест: <b>{d}</b>\n"
-        f"🚫 Steam WAF: <b>{b}</b>",
-        reply_markup=kb_webapp())
+    await message.answer(f"📊 Профилей: <b>{subs[0]['c'] if subs else 0}</b>\n👥 Слежу: <b>{fw[0]['c'] if fw else 0}</b>\n📬 Дайджест: <b>{d}</b>\n🚫 WAF: <b>{b}</b>", reply_markup=kb_webapp())
 
 
 @dp.message(Command("my_watch"))
@@ -1051,9 +1096,8 @@ async def cmd_my_watch(message: Message):
             if s["watch_vac"]: marks.append("🛡")
             if s["watch_ach"]: marks.append("🏆")
             text += f"• <b>{s['nickname']}</b> — {' '.join(marks) or '—'}\n"
-        text += "\n"
     if fw:
-        text += "👥 <b>Слежу за:</b>\n\n"
+        text += "\n👥 <b>Слежу за:</b>\n\n"
         for f in fw:
             marks = []
             if f["watch_online"]: marks.append("🟢")
@@ -1078,7 +1122,7 @@ async def cmd_top_games(message: Message):
             await message.answer("Пусто или скрыто"); return
         top = sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:10]
         th = sum(g.get("playtime_forever", 0) for g in games) / 60
-        text = f"🎮 <b>Топ-10 игр</b>\n\nВсего: {gc} игр • {int(th)} ч\n\n"
+        text = f"🎮 <b>Топ-10</b>\n\nВсего: {gc} игр • {int(th)} ч\n\n"
         for i, g in enumerate(top, 1):
             h = g.get("playtime_forever", 0) / 60
             text += f"{i}. {g.get('name', '—')} — <b>{h:.1f} ч</b>\n"
@@ -1109,10 +1153,7 @@ async def cmd_price(message: Message):
             elif p > 0: total += p; pr += 1
             else: un += 1
         total_str = f"{int(total):,}".replace(",", " ")
-        await message.answer(
-            f"💰 <b>Стоимость библиотеки</b>\n\n💵 Итого: <b>{total_str} ₽</b>\n\n"
-            f"📊 Проверено: {len(appids)}\n✅ Платных: {pr}\n🆓 Бесплатных: {fr}\n❓ Неизвестно: {un}",
-            reply_markup=kb_webapp())
+        await message.answer(f"💰 Итого: <b>{total_str} ₽</b>\n\n✅ {pr} платных\n🆓 {fr} бесплатных\n❓ {un} неизвестно", reply_markup=kb_webapp())
     except Exception as e:
         await message.answer(f"❌ {e}")
 
@@ -1127,7 +1168,7 @@ async def cmd_find(message: Message):
     try:
         sid = await asyncio.to_thread(api.resolve_vanity, args[1])
         p = await asyncio.to_thread(api.get_player_summary, sid)
-        await message.answer(f"✅ Найдено!\n\n👤 <b>{p.get('personaname', '—')}</b>\n🆔 <code>{sid}</code>\n🌍 {p.get('loccountrycode', '—')}", reply_markup=kb_webapp())
+        await message.answer(f"✅ <b>{p.get('personaname', '—')}</b>\n🆔 <code>{sid}</code>\n🌍 {p.get('loccountrycode', '—')}", reply_markup=kb_webapp())
     except Exception:
         await message.answer("❌ Не найден")
 
@@ -1136,22 +1177,21 @@ async def cmd_find(message: Message):
 async def cmd_settings(message: Message):
     row = db_query("SELECT digest FROM user_settings WHERE chat_id=?", (message.chat.id,), fetch=True)
     d = "вкл ✅" if (row and row[0]["digest"]) else "выкл ❌"
-    b = "🚫 да" if _steam_is_blocked() else "✅ нет"
-    await message.answer(f"⚙️ Дайджест: <b>{d}</b>\n🚫 Steam WAF: <b>{b}</b>\n\n/digest_on или /digest_off", reply_markup=kb_webapp())
+    await message.answer(f"⚙️ Дайджест: <b>{d}</b>\n\n/digest_on / /digest_off", reply_markup=kb_webapp())
 
 
 @dp.message(Command("digest_on"))
 async def cmd_digest_on(message: Message):
     db_query("""INSERT INTO user_settings (chat_id, digest, created_at) VALUES (?, 1, ?)
                 ON CONFLICT(chat_id) DO UPDATE SET digest=1""", (message.chat.id, int(time.time())))
-    await message.answer("✅ Дайджест включён")
+    await message.answer("✅ Дайджест вкл")
 
 
 @dp.message(Command("digest_off"))
 async def cmd_digest_off(message: Message):
     db_query("""INSERT INTO user_settings (chat_id, digest, created_at) VALUES (?, 0, ?)
                 ON CONFLICT(chat_id) DO UPDATE SET digest=0""", (message.chat.id, int(time.time())))
-    await message.answer("❌ Дайджест выключен")
+    await message.answer("❌ Дайджест выкл")
 
 
 @dp.message(Command("stop"))
@@ -1170,7 +1210,7 @@ async def start_bot():
     try:
         await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
             text="🎮 Steam Stats", web_app=WebAppInfo(url=WEBAPP_URL)))
-        log.info("✅ Menu button установлена → WebApp")
+        log.info("✅ Menu button установлена")
     except Exception as e:
         log.warning(f"⚠️ Menu button: {e}")
     log.info("Бот запущен")
@@ -1211,13 +1251,9 @@ async def monitor_subscriptions():
                     need_ach = any(u["watch_ach"] for u in us)
                     ac = None
                     if need_ach and games and not _steam_is_blocked():
-                        cached_scan = disk_cache_get(f"scan_{steam_id}_100", _SCAN_TTL)
+                        cached_scan = disk_cache_get(f"scan_{steam_id}_full", _SCAN_TTL)
                         if cached_scan:
                             ac = cached_scan.get("total_achievements")
-                        else:
-                            cached_scan = disk_cache_get(f"scan_{steam_id}_all", _SCAN_TTL)
-                            if cached_scan:
-                                ac = cached_scan.get("total_achievements")
                     for s in us:
                         if s["watch_vac"]:
                             if vac_now == 1 and not s["last_vac_status"]:
@@ -1333,7 +1369,7 @@ async def friend_library_loop():
                     gc = gc or 0
                     ac = None
                     if any(w["watch_ach"] for w in watchers) and games and not _steam_is_blocked():
-                        cached_scan = disk_cache_get(f"scan_{sid}_100", _SCAN_TTL) or disk_cache_get(f"scan_{sid}_all", _SCAN_TTL)
+                        cached_scan = disk_cache_get(f"scan_{sid}_full", _SCAN_TTL)
                         if cached_scan:
                             ac = cached_scan.get("total_achievements")
                     for w in watchers:
@@ -1587,7 +1623,7 @@ async def api_refresh_cache(request: Request):
         with _disk_lock:
             global _disk_dirty
             keys_to_del = [k for k in list(_disk_cache.keys())
-                           if sid in k and (k.startswith("prices_full_") or k.startswith("scan_") or k.startswith("price_"))]
+                           if sid in k and (k.startswith("prices") or k.startswith("scan_"))]
             for k in keys_to_del:
                 _disk_cache.pop(k, None)
                 cleared += 1
@@ -1646,7 +1682,7 @@ async def api_subscribe(request: Request):
             games, gc = [], 0
         gc = gc or 0
         ac = 0
-        cached_scan = disk_cache_get(f"scan_{sid}_100", _SCAN_TTL) or disk_cache_get(f"scan_{sid}_all", _SCAN_TTL)
+        cached_scan = disk_cache_get(f"scan_{sid}_full", _SCAN_TTL)
         if cached_scan:
             ac = cached_scan.get("total_achievements", 0)
         existing = db_query("SELECT * FROM subscriptions WHERE chat_id=? AND steam_id=?", (cid, sid), fetch=True)
@@ -1750,7 +1786,7 @@ async def api_profile(request: Request):
         games_count = 0; hours_total = 0.0; hours_2weeks = 0.0
         try:
             games, gc = await asyncio.to_thread(api.get_owned_games, sid)
-            games_count = gc or len(games)
+            games_count = len(games) if games else (gc or 0)
             hours_total = sum(g.get("playtime_forever", 0) for g in games) / 60
             hours_2weeks = sum(g.get("playtime_2weeks", 0) for g in games) / 60
         except SteamBlockedError:
@@ -1810,7 +1846,7 @@ async def api_games(request: Request):
         th = sum(g.get("playtime_forever", 0) for g in games) / 60
         h2 = sum(g.get("playtime_2weeks", 0) for g in games) / 60
         top = sorted(games, key=lambda g: g.get("playtime_forever", 0), reverse=True)[:20]
-        return JSONResponse({"total": gc, "shown": len(games),
+        return JSONResponse({"total": len(games), "shown": len(games),
                               "hours_total": round(th, 1), "hours_2weeks": round(h2, 1),
                               "top": [{"name": g.get("name", "—"), "appid": g.get("appid"),
                                        "hours": round(g.get("playtime_forever", 0) / 60, 1),
@@ -1925,18 +1961,6 @@ async def api_goals(request: Request):
             goals.append({"icon": "🎖️", "title": f"Уровень Steam: {cl}", "current": xin,
                           "target": xn, "unit": f"XP (осталось {xt - xc})",
                           "hint": f"Прогресс: {pct}%"})
-        scan = await asyncio.to_thread(scan_achievements_cached, sid, games, 100)
-        high = []
-        for g in scan["per_game"].values():
-            if 0 < g["achieved"] < g["total"] and g["percent"] >= 50:
-                high.append({"name": g["name"], "achieved": g["achieved"],
-                             "total": g["total"], "percent": g["percent"],
-                             "left": g["total"] - g["achieved"]})
-        high.sort(key=lambda x: x["percent"], reverse=True)
-        for hp in high[:5]:
-            goals.append({"icon": "🎯", "title": f"До 100% в {hp['name'][:30]}",
-                          "current": hp["achieved"], "target": hp["total"],
-                          "unit": f"осталось {hp['left']}", "hint": f"{hp['percent']}%"})
         return JSONResponse({"goals": goals})
     except SteamBlockedError:
         return blocked_response()
@@ -1952,6 +1976,19 @@ async def api_achievements(request: Request):
             return blocked_response()
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
+
+        cached = disk_cache_get(f"scan_{sid}_full", _SCAN_TTL)
+        if cached:
+            return JSONResponse({
+                "platinums": len(cached["platinums"]),
+                "total_achievements": cached["total_achievements"],
+                "scanned_games": cached["scanned_games"],
+                "total_games": 0,
+                "list": cached["platinums"][:300],
+                "rare": cached["rare"][:50],
+                "status": "ok",
+            })
+
         try:
             games, gc = await asyncio.to_thread(api.get_owned_games, sid)
         except SteamBlockedError:
@@ -1960,14 +1997,23 @@ async def api_achievements(request: Request):
             if _is_private_error(e):
                 return private_response("Библиотека скрыта")
             raise
+
         if not games:
-            return JSONResponse({"platinums": 0, "total_achievements": 0, "scanned_games": 0,
-                                  "total_games": gc, "list": [], "rare": []})
-        scan = await asyncio.to_thread(scan_achievements_cached, sid, games)
-        return JSONResponse({"platinums": len(scan["platinums"]),
-                              "total_achievements": scan["total_achievements"],
-                              "scanned_games": scan["scanned_games"], "total_games": gc,
-                              "list": scan["platinums"][:100], "rare": scan["rare"][:20]})
+            return JSONResponse({"platinums": 0, "total_achievements": 0,
+                                  "scanned_games": 0, "total_games": gc,
+                                  "list": [], "rare": [], "status": "ok"})
+
+        if sid not in _ach_scan_running:
+            _ach_scan_running.add(sid)
+            asyncio.create_task(_scan_achievements_background(sid, games))
+
+        prog = _scan_progress.get(sid, {"done": 0, "total": 0, "finished": False})
+        return JSONResponse({
+            "platinums": 0, "total_achievements": 0, "scanned_games": 0,
+            "total_games": len(games), "list": [], "rare": [],
+            "status": "loading",
+            "progress": prog,
+        })
     except SteamBlockedError:
         return blocked_response()
     except Exception as e:
@@ -1988,6 +2034,18 @@ async def api_prices(request: Request):
         cached = disk_cache_get(f"prices_full_{sid}", _PRICE_TTL)
         if cached:
             return JSONResponse(cached)
+
+        partial = disk_cache_get(f"prices_partial_{sid}", 3600)
+        if partial:
+            if sid not in _MAX_PRICES_LOADING:
+                try:
+                    games, _ = await asyncio.to_thread(api.get_owned_games, sid)
+                    appids = [g["appid"] for g in games if g.get("appid")]
+                    _MAX_PRICES_LOADING.add(sid)
+                    asyncio.create_task(_load_prices_background(sid, appids))
+                except Exception:
+                    pass
+            return JSONResponse(partial)
 
         if sid in _MAX_PRICES_LOADING:
             return JSONResponse({"total_rub": 0, "priced": 0, "free": 0,
@@ -2013,36 +2071,12 @@ async def api_prices(request: Request):
 
         return JSONResponse({"total_rub": 0, "priced": 0, "free": 0,
                               "unavailable": 0, "checked": 0,
-                              "status": "loading", "hint": "⏳ Загружается (~1 мин)..."})
+                              "status": "loading", "hint": "⏳ Загружается..."})
     except HTTPException:
         raise
     except Exception as e:
         log.exception("prices")
         return JSONResponse(status_code=500, content={"error": str(e)})
-
-
-async def _load_prices_background(sid: str, appids: list):
-    try:
-        prices = await asyncio.to_thread(api.get_game_prices_batch, appids)
-        total = 0.0; pr = fr = un = 0
-        for appid in appids:
-            p, f, _ = prices.get(appid, (0.0, False, None))
-            if f: fr += 1
-            elif p > 0: total += p; pr += 1
-            else: un += 1
-        hint = None
-        if _store_breaker.is_blocked() and pr > 0:
-            hint = "Store API недоступен — SteamSpy"
-        if _steam_is_blocked() and pr == 0:
-            hint = "🚫 Steam WAF"
-        result = {"total_rub": round(total, 2), "priced": pr, "free": fr,
-                  "unavailable": un, "checked": len(appids), "hint": hint}
-        disk_cache_set(f"prices_full_{sid}", result)
-        log.info(f"✅ Цены для {sid}: {round(total,2)}₽ ({pr} платных)")
-    except Exception as e:
-        log.warning(f"⚠️ Цены {sid}: {e}")
-    finally:
-        _MAX_PRICES_LOADING.discard(sid)
 
 
 @app.post("/api/inventory")
@@ -2241,6 +2275,7 @@ async def api_cs2_stats(request: Request):
 
 @app.post("/api/rarity")
 async def api_rarity(request: Request):
+    """Новая формула: точнее по % и платинам."""
     try:
         if _steam_is_blocked():
             return blocked_response()
@@ -2256,22 +2291,70 @@ async def api_rarity(request: Request):
             raise
         if not games:
             return JSONResponse({"score": 0, "percentile": 0, "rank": "Обычный",
-                                  "games": 0, "hours": 0, "achievements": 0, "platinums": 0})
+                                  "games": 0, "hours": 0, "achievements": 0, "platinums": 0,
+                                  "percentile_str": "0%"})
+
+        # Используем уже готовый скан (не запускаем новый)
+        scan = disk_cache_get(f"scan_{sid}_full", _SCAN_TTL)
+        if not scan:
+            scan = {"platinums": [], "total_achievements": 0, "scanned_games": 0, "per_game": {}}
+
+        games_count = len(games)
         th = sum(g.get("playtime_forever", 0) for g in games) / 60
-        scan = await asyncio.to_thread(scan_achievements_cached, sid, games, 100)
-        ta = scan["total_achievements"]; pl = len(scan["platinums"])
-        sc = gc + th * 0.3 + ta * 0.5 + pl * 20
-        if sc < 100: p, r = 10, "🐣 Новичок"
-        elif sc < 500: p, r = 40, "🎮 Обычный"
-        elif sc < 1500: p, r = 70, "🔥 Активный"
-        elif sc < 5000: p, r = 90, "💪 Хардкор"
-        elif sc < 15000: p, r = 98, "🏆 Профи"
-        else: p, r = 99.9, "👑 Легенда Steam"
-        return JSONResponse({"score": round(sc, 1), "percentile": p, "rank": r, "games": gc,
-                              "hours": round(th, 1), "achievements": ta, "platinums": pl})
+        ta = scan.get("total_achievements", 0)
+        pl = len(scan.get("platinums", []))
+
+        # Формула: игры + часы + ачивки + платины
+        # Ориентиры:
+        #   <100       → 10%    (новичок)
+        #   <500       → 25%    (маленькая либа)
+        #   <1500      → 50%    (обычный)
+        #   <3000      → 70%    (активный)
+        #   <6000      → 85%    (хардкор)
+        #   <12000     → 95%    (профи)
+        #   >=12000    → 99.5%  (легенда)
+        score = games_count + th * 0.3 + ta * 0.7 + pl * 50
+
+        if score < 100:   pct = 10.0;  rank = "🐣 Новичок"
+        elif score < 500: pct = 25.0;  rank = "🎮 Маленькая библиотека"
+        elif score < 1500: pct = 50.0; rank = "🕹 Обычный"
+        elif score < 3000: pct = 70.0; rank = "🔥 Активный"
+        elif score < 6000: pct = 85.0; rank = "💪 Хардкор"
+        elif score < 12000: pct = 95.0; rank = "🏆 Профи"
+        else: pct = 99.5; rank = "👑 Легенда Steam"
+
+        # Уточнение процента внутри диапазона
+        if score < 500 and score >= 100:
+            pct = 10 + (score - 100) / 400 * 15
+        elif score < 1500 and score >= 500:
+            pct = 25 + (score - 500) / 1000 * 25
+        elif score < 3000 and score >= 1500:
+            pct = 50 + (score - 1500) / 1500 * 20
+        elif score < 6000 and score >= 3000:
+            pct = 70 + (score - 3000) / 3000 * 15
+        elif score < 12000 and score >= 6000:
+            pct = 85 + (score - 6000) / 6000 * 10
+        elif score >= 12000:
+            pct = 95 + min(4.5, (score - 12000) / 10000)
+
+        pct = round(pct, 1)
+        pct_str = f"{pct:.1f}%".replace(".0%", "%")
+
+        return JSONResponse({
+            "score": round(score, 1),
+            "percentile": pct,
+            "percentile_str": pct_str,
+            "rank": rank,
+            "games": games_count,
+            "hours": round(th, 1),
+            "achievements": ta,
+            "platinums": pl,
+            "scanned": scan.get("scanned_games", 0),
+        })
     except SteamBlockedError:
         return blocked_response()
     except Exception as e:
+        log.exception("rarity")
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 
@@ -2392,7 +2475,7 @@ async def api_export_csv(request: Request):
         w.writerow(["SteamID", sid])
         w.writerow(["Ник", profile.get("personaname", "—")])
         w.writerow(["Страна", profile.get("loccountrycode", "—")])
-        w.writerow(["Игр", gc])
+        w.writerow(["Игр", len(games)])
         w.writerow([])
         w.writerow(["AppID", "Название", "Часов", "За 2 недели", "Последняя игра"])
         for g in sorted(games, key=lambda x: x.get("playtime_forever", 0), reverse=True):
@@ -2417,11 +2500,11 @@ async def api_export_json(request: Request):
         profile = await asyncio.to_thread(api.get_player_summary, sid)
         bans = await asyncio.to_thread(api.get_player_bans, sid)
         games, gc = await asyncio.to_thread(api.get_owned_games, sid)
-        scan = await asyncio.to_thread(scan_achievements_cached, sid, games, 100)
+        scan = disk_cache_get(f"scan_{sid}_full", _SCAN_TTL) or {"platinums": [], "rare": [], "total_achievements": 0}
         payload = {"profile": {"steam_id": sid, "nickname": profile.get("personaname"),
                                 "country": profile.get("loccountrycode"),
                                 "created": profile.get("timecreated")},
-                    "vac": bans, "games_count": gc,
+                    "vac": bans, "games_count": len(games),
                     "hours_total": round(sum(g.get("playtime_forever", 0) for g in games) / 60, 1),
                     "hours_2weeks": round(sum(g.get("playtime_2weeks", 0) for g in games) / 60, 1),
                     "achievements": scan["total_achievements"],
@@ -2463,8 +2546,8 @@ async def api_compare_multi(request: Request):
                 h = round(sum(x.get("playtime_forever", 0) for x in g) / 60, 1)
                 h2 = round(sum(x.get("playtime_2weeks", 0) for x in g) / 60, 1)
                 return {"steam_id": s, "nickname": p.get("personaname", "—"),
-                        "avatar": p.get("avatarfull", ""), "games": c, "hours": h,
-                        "hours_2weeks": h2, "vac": b.get("VACBanned", False)}
+                        "avatar": p.get("avatarfull", ""), "games": len(g) if g else c,
+                        "hours": h, "hours_2weeks": h2, "vac": b.get("VACBanned", False)}
             except SteamBlockedError:
                 return {"error": "Steam WAF", "nickname": raw[:20], "games": 0, "hours": 0}
             except Exception as e:
@@ -2491,9 +2574,8 @@ async def main():
     config = uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="warning")
     server = uvicorn.Server(config)
     log.info(f"Порт {PORT}")
-    log.info(f"⚙️ Rate limit: {RATE_LIMIT_PER_MIN} запросов/мин к Steam")
-    log.info(f"⚙️ Интервалы: monitor={MONITOR_INTERVAL}s, fast={FAST_INTERVAL}s, slow={SLOW_INTERVAL}s, discount={DISCOUNT_INTERVAL}s")
-    log.info(f"⚙️ MAX_ACH_SCAN={MAX_ACH_SCAN} (игры 30+ мин + неигранные), TTL scan={_SCAN_TTL}s, TTL price={_PRICE_TTL}s")
+    log.info(f"⚙️ Rate limit: {RATE_LIMIT_PER_MIN}/мин")
+    log.info(f"⚙️ MAX_ACH_SCAN={MAX_ACH_SCAN}, TTL scan={_SCAN_TTL}s, TTL price={_PRICE_TTL}s")
     await asyncio.gather(
         start_bot(),
         server.serve(),
