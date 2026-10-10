@@ -33,12 +33,12 @@ REGIONS_ORDER = ["ru", "kz", "us"]
 DB_FILE = "steam_monitor.db"
 MAX_GAMES_PER_PROFILE  = 3000
 MAX_STEAMSPY_PER_BATCH = 300
-MAX_ACH_SCAN           = 2000
+MAX_ACH_SCAN           = 1000   # ← фикс (было 2000)
 
 # ====== RATE LIMITER ======
 _rate_lock = threading.Lock()
 _rate_window = []
-RATE_LIMIT_PER_MIN = 150
+RATE_LIMIT_PER_MIN = 300        # ← фикс (было 150)
 RATE_LIMIT_WINDOW = 60
 
 
@@ -166,7 +166,6 @@ def blocked_response(msg="Steam временно недоступен. Попр�
     return JSONResponse({"error": msg, "blocked": True}, status_code=503)
 
 
-# ✅ pool_maxsize 16 → 64 (фикс warning "Connection pool is full")
 _session = requests.Session()
 _adapter = _RateLimitedAdapter(pool_connections=64, pool_maxsize=64, max_retries=1)
 _session.mount("https://", _adapter)
@@ -387,11 +386,17 @@ class SteamAPI:
             raise Exception("Не найден")
         return r["steamid"]
 
+    # ✅ КЭШ: player_summary 10 минут
     def get_player_summary(self, sid):
+        ck = f"ps_{sid}"
+        c = disk_cache_get(ck, 600)
+        if c is not None:
+            return c
         d = self._get(f"{self.BASE}/ISteamUser/GetPlayerSummaries/v2/", {"steamids": sid})
         p = d.get("response", {}).get("players", [])
         if not p:
             raise Exception("Не найден")
+        disk_cache_set(ck, p[0])
         return p[0]
 
     def get_player_bans(self, sid):
@@ -404,12 +409,21 @@ class SteamAPI:
         except Exception:
             return {"VACBanned": False, "NumberOfVACBans": 0, "NumberOfGameBans": 0}
 
+    # ✅ КЭШ: owned_games 10 минут
     def get_owned_games(self, sid):
+        ck = f"owned_{sid}"
+        c = disk_cache_get(ck, 600)
+        if c is not None:
+            g, gc = c
+            return _limit_games(g, sid), gc
         d = self._get(f"{self.BASE}/IPlayerService/GetOwnedGames/v1/", {
             "steamid": sid, "include_appinfo": 1, "include_played_free_games": 1,
             "include_free_sub": 1, "skip_unvetted_apps": "false", "format": "json"})
         r = d.get("response", {})
-        return _limit_games(r.get("games", []), sid), r.get("game_count", 0)
+        games = r.get("games", [])
+        gc = r.get("game_count", 0)
+        disk_cache_set(ck, (games, gc))
+        return _limit_games(games, sid), gc
 
     def get_friend_list(self, sid):
         try:
@@ -478,7 +492,12 @@ class SteamAPI:
                 return [], False
         return [], False
 
+    # ✅ КЭШ: global_ach_pct 30 дней
     def get_global_ach_pct(self, appid):
+        ck = f"globpct_{appid}"
+        c = disk_cache_get(ck, 30 * 24 * 3600)
+        if c is not None:
+            return c
         try:
             r = _session.get(f"{self.BASE}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/",
                              params={"gameid": appid}, timeout=15, headers=get_random_headers())
@@ -486,7 +505,9 @@ class SteamAPI:
                 _mark_steam_blocked()
                 raise SteamBlockedError("Steam WAF")
             r.raise_for_status()
-            return r.json().get("achievementpercentages", {}).get("achievements", [])
+            result = r.json().get("achievementpercentages", {}).get("achievements", [])
+            disk_cache_set(ck, result)
+            return result
         except SteamBlockedError:
             raise
         except Exception:
@@ -974,7 +995,8 @@ def _do_full_scan(steam_id, games):
         except Exception:
             return None
 
-    with ThreadPoolExecutor(max_workers=12) as ex:
+    # ✅ ThreadPool 12 → 24
+    with ThreadPoolExecutor(max_workers=24) as ex:
         for r in ex.map(process, to_scan):
             if not r:
                 continue
@@ -1009,8 +1031,9 @@ async def _scan_achievements_background(steam_id: str, games: list):
 async def _load_prices_background(sid: str, appids: list):
     try:
         log.info(f"💰 Начинаю загрузку цен для {sid}: {len(appids)} игр")
-        priority_appids = appids[:150]
-        rest_appids = appids[150:]
+        # ✅ Приоритет 150 → 300
+        priority_appids = appids[:300]
+        rest_appids = appids[300:]
 
         prices_priority = await asyncio.to_thread(api.get_game_prices_batch, priority_appids)
         total = 0.0; pr = fr = un = 0
@@ -1902,7 +1925,8 @@ async def api_friends_top(request: Request):
         friends, _ = await asyncio.to_thread(api.get_friend_list, sid)
         if not friends:
             return JSONResponse({"top": []})
-        fids = [f["steamid"] for f in friends[:15]]
+        # ✅ 15 → 10
+        fids = [f["steamid"] for f in friends[:10]]
 
         def lh(fid):
             try:
@@ -2564,7 +2588,7 @@ async def main():
     log.info(f"Порт {PORT}")
     log.info(f"⚙️ Rate limit: {RATE_LIMIT_PER_MIN}/мин")
     log.info(f"⚙️ MAX_ACH_SCAN={MAX_ACH_SCAN}, TTL scan={_SCAN_TTL}s, TTL price={_PRICE_TTL}s")
-    log.info(f"⚙️ Pool size: 64")
+    log.info(f"⚙️ Pool: 64/64, workers=24, priority_prices=300, friends_top=10")
     await asyncio.gather(
         start_bot(),
         server.serve(),
