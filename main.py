@@ -361,7 +361,6 @@ _scan_progress = {}
 def _trim_dict(d, max_size):
     if len(d) <= max_size:
         return
-    # удаляем самые старые по ключу (ключи у нас — строки с id; просто режем первую половину)
     to_del = len(d) - max_size
     for k in list(d.keys())[:to_del]:
         d.pop(k, None)
@@ -463,7 +462,6 @@ class SteamAPI:
             return {"VACBanned": False, "NumberOfVACBans": 0, "NumberOfGameBans": 0}
 
     def get_owned_games(self, sid, include_unlimited=False):
-        """include_unlimited=True — вернуть полный список без лимита (для common_games)."""
         ck = f"owned_{sid}"
         c = disk_cache_get(ck, 600)
         if c is not None:
@@ -2375,26 +2373,66 @@ async def api_cs2_stats(request: Request):
         data = await request.json()
         sid = await asyncio.to_thread(resolve_id, (data.get("steam_id") or "").strip())
         sm = await asyncio.to_thread(api.get_user_stats, sid, 730)
+        
         if not sm:
             return JSONResponse({"games": []})
-        fm = [("total_kills", "🔫 Убийств"), ("total_deaths", "💀 Смертей"),
-              ("total_wins", "🏆 Побед"), ("total_matches_played", "🎮 Матчей"),
-              ("total_damage_done", "💥 Урона"), ("total_headshot_kills", "🎯 Хедшотов"),
-              ("total_rounds_played", "⏱️ Раундов"), ("total_bombs_planted", "💣 Бомб заложено"),
-              ("total_bombs_defused", "🧯 Бомб разминировано"), ("total_mvps", "⭐ MVP"),
-              ("total_weapons_donated", "🎁 Оружия отдано"),
-              ("total_money_earned", "💰 Денег заработано"),
-              ("total_kills_knife", "🔪 Убийств ножом"), ("total_kills_taser", "⚡ Убийств тазером"),
-              ("total_shots_fired", "🔫 Выстрелов сделано"), ("total_shots_hit", "🎯 Выстрелов в цель")]
-        fields = [{"label": l, "value": sm[k]} for k, l in fm if k in sm]
-        k = sm.get("total_kills", 0); d = sm.get("total_deaths", 1) or 1
-        hs = sm.get("total_headshot_kills", 0)
-        if k or d > 1: fields.append({"label": "⚡ K/D", "value": round(k / d, 2)})
-        if k: fields.append({"label": "🎯 HS %", "value": f"{round(hs / k * 100, 1)}%"})
-        sf = sm.get("total_shots_fired", 0); sh = sm.get("total_shots_hit", 0)
-        if sf and sh: fields.append({"label": "🎯 Точность", "value": f"{round(sh / sf * 100, 1)}%"})
-        m = sm.get("total_matches_played", 0); w = sm.get("total_wins", 0)
-        if m: fields.append({"label": "🏅 Winrate", "value": f"{round(w / m * 100, 1)}%"})
+
+        # Безопасное приведение к int (Steam иногда отдаёт строки)
+        def gv(k): 
+            try: return int(sm.get(k, 0))
+            except: return 0
+
+        k = gv("total_kills")
+        d = gv("total_deaths")
+        w = gv("total_wins")
+        m = gv("total_matches_played")
+        
+        # ✅ ФИКС HS: В CS2 ключ называется total_kills_headshot (а не total_headshot_kills)
+        hs = gv("total_kills_headshot") or gv("total_headshot_kills")
+        
+        sf = gv("total_shots_fired")
+        sh = gv("total_shots_hit")
+
+        # Список полей для вывода
+        fm = [
+            ("total_kills", "🔫 Убийств"),
+            ("total_deaths", "💀 Смертей"),
+            ("total_wins", "🏆 Побед"),
+            ("total_matches_played", "🎮 Матчей"),
+            ("total_damage_done", "💥 Урона"),
+            ("total_rounds_played", "⏱️ Раундов"), 
+            ("total_bombs_planted", "💣 Бомб заложено"),
+            ("total_bombs_defused", "🧯 Бомб разминировано"), 
+            ("total_mvps", "⭐ MVP"),
+            ("total_weapons_donated", "🎁 Оружия отдано"),
+            ("total_money_earned", "💰 Денег заработано"),
+            ("total_kills_knife", "🔪 Убийств ножом"), 
+            ("total_kills_taser", "⚡ Убийств тазером"),
+            ("total_shots_fired", "🔫 Выстрелов сделано"), 
+            ("total_shots_hit", "🎯 Выстрелов в цель")
+        ]
+        
+        fields = [{"label": l, "value": gv(key)} for key, l in fm if key in sm and gv(key) > 0]
+
+        # ✅ ФИКС K/D
+        if k > 0 or d > 0:
+            fields.append({"label": "⚡ K/D", "value": round(k / max(1, d), 2)})
+        
+        # ✅ ФИКС HS %
+        if k > 0 and hs > 0:
+            fields.append({"label": "🎯 HS %", "value": f"{round(hs / k * 100, 1)}%"})
+        
+        # ✅ ФИКС Точность
+        if sf > 0 and sh > 0:
+            fields.append({"label": "🎯 Точность", "value": f"{round(sh / sf * 100, 1)}%"})
+        
+        # ✅ ФИКС Winrate (не может быть больше 100%)
+        if m > 0 and w > 0:
+            wr = min(100.0, round(w / m * 100, 1))
+            fields.append({"label": "🏅 Winrate", "value": f"{wr}%"})
+        elif m == 0 and w > 0:
+            fields.append({"label": "🏅 Побед (всего)", "value": w})
+
         return JSONResponse({"games": [{"name": "CS2", "fields": fields}]})
     except SteamBlockedError:
         return blocked_response()
