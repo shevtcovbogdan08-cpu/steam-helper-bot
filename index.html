@@ -105,7 +105,7 @@
   .typewriter-cursor { display:inline-block; width:2px; height:1em; background:var(--accent); vertical-align:middle; animation:cursorBlink .8s step-end infinite; }
 
   .load-timer {
-    position:fixed; top:60px; left:50%; transform:translateX(-50%) translateY(-30px);
+    position:fixed; top:calc(120px + env(safe-area-inset-top, 0px)); left:50%; transform:translateX(-50%) translateY(-30px);
     background:var(--card); backdrop-filter:blur(15px); border:1px solid var(--card-border);
     border-radius:14px; padding:12px 16px; z-index:150; box-shadow:0 8px 30px rgba(0,0,0,.4);
     opacity:0; transition:all .3s; font-size:.9em; font-weight:600;
@@ -152,7 +152,7 @@
 
   .modal-overlay {
     position:fixed; inset:0; background:rgba(0,0,0,.6); backdrop-filter:blur(4px);
-    z-index:400; display:none; align-items:flex-end; justify-content:center; animation:fadeIn .2s;
+    z-index:2000; display:none; align-items:flex-end; justify-content:center; animation:fadeIn .2s;
   }
   .modal-overlay.open { display:flex; }
   .modal-overlay.centered { align-items:center; padding:16px; }
@@ -174,7 +174,7 @@
   .switch.on::after { left:23px; background:#fff; }
   .setting-btn-danger { background:linear-gradient(135deg,var(--danger),#c0392b); color:#fff; border:none; padding:10px 16px; border-radius:10px; font-weight:600; font-size:.85em; cursor:pointer; }
 
-  .avatar-modal-img { width:100%; max-width:340px; aspect-ratio:1; border-radius:20px; object-fit:cover; margin:0 auto 16px; display:block; box-shadow:0 0 40px var(--accent); border:3px solid var(--accent); }
+  .avatar-modal-img { width:100%; max-width:340px; aspect-ratio:1; border-radius:20px; object-fit:cover; margin:0 auto 16px; display:block; box-shadow:0 0 40px var(--accent); border:3px solid var(--accent); background:var(--skeleton1); }
   .avatar-modal-name { text-align:center; font-size:1.2em; font-weight:700; margin-bottom:6px; }
   .avatar-modal-link { display:block; text-align:center; color:var(--accent); text-decoration:none; font-size:.9em; margin-top:12px; font-weight:600; }
 
@@ -199,7 +199,7 @@
     z-index:90; pointer-events:none; }
   .pull-indicator.active { transform:translateX(-50%) translateY(0); }
 
-  .toast-container { position:fixed; top:70px; left:50%; transform:translateX(-50%); z-index:300;
+  .toast-container { position:fixed; top:70px; left:50%; transform:translateX(-50%); z-index:2100;
     width:calc(100% - 32px); max-width:460px; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
   .toast { background:var(--card); backdrop-filter:blur(15px); border:1px solid var(--card-border);
     border-left:4px solid var(--accent); border-radius:12px; padding:12px 16px; color:var(--text);
@@ -385,7 +385,7 @@
   }
   .game-row:last-child, .plat-row:last-child, .rare-row:last-child,
   .inv-row:last-child, .wl-row:last-child, .friend-row:last-child, .goal-row:last-child { border-bottom:none; }
-  .game-name, .inv-name, .wl-name { flex:1; margin-right:10px; word-break:break-word; font-size:.92em; color:var(--text); user-select:none; }
+  .game-name, .inv-name, .wl-name { flex:1; margin-right:10px; word-break:break-word; font-size:.92em; color:var(--text); user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
   .game-hours, .inv-price, .wl-price { color:var(--success); font-weight:600; white-space:nowrap; font-size:.88em; }
   .game-row.with-img { padding:8px 0; }
   .game-row.with-img .game-name { display:flex; align-items:center; }
@@ -508,7 +508,7 @@
 <div class="modal-overlay centered" id="avatar-modal">
   <div class="modal centered">
     <div class="modal-handle"></div>
-    <img class="avatar-modal-img" id="avatar-modal-img" src="" alt="">
+    <img class="avatar-modal-img" id="avatar-modal-img" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E" alt="">
     <div class="avatar-modal-name" id="avatar-modal-name">—</div>
     <a class="avatar-modal-link" id="avatar-modal-link" href="#" target="_blank" rel="noopener">Открыть в Steam →</a>
   </div>
@@ -715,19 +715,23 @@ let _chartLoading = null;
 function loadChartJS() {
   if (window.Chart) return Promise.resolve(window.Chart);
   if (_chartLoading) return _chartLoading;
-  _chartLoading = new Promise((res, rej) => {
+  const p = new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js';
-    s.async = true; s.onload = () => res(window.Chart); s.onerror = () => rej(new Error('Chart fail'));
+    s.async = true;
+    s.onload = () => { _chartLoading = null; res(window.Chart); };
+    s.onerror = () => { _chartLoading = null; rej(new Error('Chart fail')); };
     document.head.appendChild(s);
   });
-  return _chartLoading;
+  _chartLoading = p;
+  return p;
 }
 
 const SETTINGS_KEY = 'steam_settings';
 const defSettings = {sound:true, haptic:true, tgTheme:false, autoTheme:false, compact:false};
-function getSettings() { try { return {...defSettings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}')}; } catch(e) { return {...defSettings}; } }
-function saveSettings(s) { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); try { _bc?.postMessage({type:'settings', payload:s}); } catch(e){} }
+function safeStorage(fn, fallback) { try { return fn(); } catch(e) { return fallback; } }
+function getSettings() { return safeStorage(() => ({...defSettings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}')}), {...defSettings}); }
+function saveSettings(s) { safeStorage(() => localStorage.setItem(SETTINGS_KEY, JSON.stringify(s))); try { _bc?.postMessage({type:'settings', payload:s}); } catch(e){} }
 let SETTINGS = getSettings();
 
 let _bc = null;
@@ -745,10 +749,12 @@ let _idb = null;
 function openIDB() {
   if (_idb) return Promise.resolve(_idb);
   return new Promise((resolve) => {
-    const req = indexedDB.open(IDB_NAME, 1);
-    req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains('imgs')) db.createObjectStore('imgs', {keyPath:'url'}); };
-    req.onsuccess = () => { _idb = req.result; resolve(_idb); };
-    req.onerror = () => resolve(null);
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains('imgs')) db.createObjectStore('imgs', {keyPath:'url'}); };
+      req.onsuccess = () => { _idb = req.result; resolve(_idb); };
+      req.onerror = () => resolve(null);
+    } catch(e) { resolve(null); }
   });
 }
 async function cachedImgSrc(url) {
@@ -801,37 +807,62 @@ function showToast(msg, type = 'info', duration = 3000) {
 
 function debounce(fn, ms = 300) { let t; return function(...a) { clearTimeout(t); t = setTimeout(() => fn.apply(this, a), ms); }; }
 
-const lazyLoaders = new Map();
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch(e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch(e) {}
+    document.body.removeChild(ta);
+    return ok;
+  } catch(e) { return false; }
+}
+
+/* ============ Load session token ============ */
+let _loadToken = 0;
+const _lazyTimers = new Set();
 function registerLazy(id, loader) {
-  const c = document.getElementById(id); if (!c) return;
-  setTimeout(loader, 100);
+  const token = _loadToken;
+  const t = setTimeout(() => {
+    _lazyTimers.delete(t);
+    if (token !== _loadToken) return;
+    try { loader(token); } catch(e) { console.error('[lazy]', id, e); }
+  }, 60);
+  _lazyTimers.add(t);
 }
-function clearLazy() { lazyLoaders.clear(); }
-
-function morphTo(container, htmlContent) {
-  const sk = container.querySelector('.skeleton, .progress-bar');
-  if (sk) {
-    sk.classList.add('morph-out');
-    setTimeout(() => {
-      container.innerHTML = htmlContent;
-      container.classList.add('morph-in');
-      setTimeout(() => container.classList.remove('morph-in'), 400);
-    }, 250);
-  } else {
-    container.innerHTML = htmlContent;
-    container.classList.add('morph-in');
-    setTimeout(() => container.classList.remove('morph-in'), 400);
-  }
+function clearLazy() {
+  _lazyTimers.forEach(t => clearTimeout(t));
+  _lazyTimers.clear();
 }
 
+let _typewriterTimer = null;
+let _typewriterCursor = null;
 function typewriter(el, text, speed = 40) {
+  if (_typewriterTimer) { clearInterval(_typewriterTimer); _typewriterTimer = null; }
+  if (_typewriterCursor) { try { _typewriterCursor.remove(); } catch(e){} _typewriterCursor = null; }
   el.textContent = ''; let i = 0;
   const cursor = document.createElement('span');
   cursor.className = 'typewriter-cursor';
   el.appendChild(cursor);
-  const t = setInterval(() => {
+  _typewriterCursor = cursor;
+  _typewriterTimer = setInterval(() => {
     if (i < text.length) { cursor.insertAdjacentText('beforebegin', text[i]); i++; }
-    else { clearInterval(t); setTimeout(() => cursor.remove(), 800); }
+    else {
+      clearInterval(_typewriterTimer); _typewriterTimer = null;
+      setTimeout(() => { try { cursor.remove(); } catch(e){} if (_typewriterCursor === cursor) _typewriterCursor = null; }, 800);
+    }
   }, speed);
 }
 
@@ -879,30 +910,70 @@ function attachRipple(el) {
 document.querySelectorAll('button').forEach(attachRipple);
 
 const THEME_ICONS = {dark:'🌙', light:'☀️', cyberpunk:'🟣', matrix:'🟢', ocean:'🌊', red:'🔴', tg:'📱'};
+function updateTgHeader() {
+  if (!tg) return;
+  try {
+    const theme = document.documentElement.getAttribute('data-theme');
+    const isLight = theme === 'light';
+    tg.setHeaderColor(isLight ? '#f0f0f5' : '#0f0f1e');
+    tg.setBackgroundColor(isLight ? '#f0f0f5' : '#0f0f1e');
+  } catch(e) {}
+}
+function recolorChart() {
+  if (!window._hoursChart) return;
+  try {
+    const st = getComputedStyle(document.documentElement);
+    const ac = st.getPropertyValue('--accent').trim() || '#e94560';
+    const tx = st.getPropertyValue('--text-dim').trim() || '#a0a0b0';
+    const chart = window._hoursChart;
+    if (chart.data.datasets[0]) {
+      chart.data.datasets[0].backgroundColor = ac + 'B3';
+      chart.data.datasets[0].borderColor = ac;
+    }
+    if (chart.options.scales?.y?.ticks) chart.options.scales.y.ticks.color = tx;
+    if (chart.options.scales?.x?.ticks) chart.options.scales.x.ticks.color = tx;
+    if (chart.options.scales?.y?.grid) chart.options.scales.y.grid.color = 'rgba(160,160,176,0.15)';
+    chart.update('none');
+  } catch(e) {}
+}
 function _applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
-  localStorage.setItem('steam_theme', theme);
+  safeStorage(() => localStorage.setItem('steam_theme', theme));
   document.getElementById('theme-toggle').textContent = THEME_ICONS[theme] || '🌙';
   document.querySelectorAll('.theme-menu-item').forEach(it => it.classList.toggle('active', it.dataset.theme === theme));
+  updateTgHeader();
+  recolorChart();
 }
 function applyTheme(theme) { _applyTheme(theme); try { _bc?.postMessage({type:'theme', payload:theme}); } catch(e){} }
-_applyTheme(localStorage.getItem('steam_theme') || 'dark');
+_applyTheme(safeStorage(() => localStorage.getItem('steam_theme'), 'dark') || 'dark');
 
+let _autoThemeTimer = null;
 function applyAutoTheme() {
   if (!SETTINGS.autoTheme || SETTINGS.tgTheme) return;
   const h = new Date().getHours(); const night = h >= 20 || h < 7;
-  const cur = localStorage.getItem('steam_theme') || 'dark';
+  const cur = safeStorage(() => localStorage.getItem('steam_theme'), 'dark') || 'dark';
   if (night && cur === 'light') applyTheme('dark');
   else if (!night && cur === 'dark') applyTheme('light');
 }
+function startAutoThemeTimer() {
+  if (_autoThemeTimer) return;
+  _autoThemeTimer = setInterval(applyAutoTheme, 30 * 60 * 1000);
+}
+function stopAutoThemeTimer() {
+  if (_autoThemeTimer) { clearInterval(_autoThemeTimer); _autoThemeTimer = null; }
+}
 function applyCompact(on) { document.body.classList.toggle('compact-mode', on); }
 if (SETTINGS.compact) applyCompact(true);
-if (SETTINGS.autoTheme) { applyAutoTheme(); setInterval(applyAutoTheme, 30 * 60 * 1000); }
+if (SETTINGS.autoTheme) { applyAutoTheme(); startAutoThemeTimer(); }
 
 function applyTgTheme() {
   if (!SETTINGS.tgTheme || !tg) return;
   const s = tg.colorScheme;
-  if (s === 'light') applyTheme('light'); else if (s === 'dark') applyTheme('dark');
+  if (s === 'light') _applyTheme('light');
+  else if (s === 'dark') _applyTheme('dark');
+  document.querySelectorAll('.theme-menu-item').forEach(it => it.classList.remove('active'));
+  const tgItem = document.querySelector('.theme-menu-item[data-theme="tg"]');
+  if (tgItem) tgItem.classList.add('active');
 }
 if (tg?.onEvent) tg.onEvent('themeChanged', applyTgTheme);
 if (SETTINGS.tgTheme) applyTgTheme();
@@ -966,14 +1037,12 @@ bindTap(document.getElementById('theme-toggle'), () => {
 
 const settingsModal = document.getElementById('settings-modal');
 const _settingsBtn = document.getElementById('settings-btn');
-let _settingsOpenedAt = 0;
 
-function openSettings() {
-  _settingsOpenedAt = Date.now();
+bindTap(_settingsBtn, () => {
+  themeMenu.classList.remove('open');
   haptic('light'); soundClick();
   settingsModal.classList.add('open');
-}
-bindTap(_settingsBtn, openSettings);
+});
 
 settingsModal.addEventListener('click', e => {
   if (e.target === settingsModal) settingsModal.classList.remove('open');
@@ -990,25 +1059,36 @@ refreshSettingsUI();
 
 document.getElementById('set-sound').addEventListener('click', () => { SETTINGS.sound = !SETTINGS.sound; saveSettings(SETTINGS); refreshSettingsUI(); if (SETTINGS.sound) { haptic('light'); soundClick(); } showToast('Звуки ' + (SETTINGS.sound?'вкл':'выкл'), 'info', 1200); });
 document.getElementById('set-haptic').addEventListener('click', () => { SETTINGS.haptic = !SETTINGS.haptic; saveSettings(SETTINGS); refreshSettingsUI(); showToast('Вибрация ' + (SETTINGS.haptic?'вкл':'выкл'), 'info', 1200); });
-document.getElementById('set-tgtheme').addEventListener('click', () => { SETTINGS.tgTheme = !SETTINGS.tgTheme; saveSettings(SETTINGS); refreshSettingsUI(); if (SETTINGS.tgTheme) applyTgTheme(); showToast('Тема TG ' + (SETTINGS.tgTheme?'вкл':'выкл'), 'info', 1200); });
-document.getElementById('set-autotheme').addEventListener('click', () => { SETTINGS.autoTheme = !SETTINGS.autoTheme; saveSettings(SETTINGS); refreshSettingsUI(); if (SETTINGS.autoTheme) applyAutoTheme(); showToast('Авто-тема ' + (SETTINGS.autoTheme?'вкл':'выкл'), 'info', 1200); });
+document.getElementById('set-tgtheme').addEventListener('click', () => { SETTINGS.tgTheme = !SETTINGS.tgTheme; saveSettings(SETTINGS); refreshSettingsUI(); if (SETTINGS.tgTheme) applyTgTheme(); else _applyTheme(safeStorage(() => localStorage.getItem('steam_theme'), 'dark') || 'dark'); showToast('Тема TG ' + (SETTINGS.tgTheme?'вкл':'выкл'), 'info', 1200); });
+document.getElementById('set-autotheme').addEventListener('click', () => {
+  SETTINGS.autoTheme = !SETTINGS.autoTheme; saveSettings(SETTINGS); refreshSettingsUI();
+  if (SETTINGS.autoTheme) { applyAutoTheme(); startAutoThemeTimer(); }
+  else stopAutoThemeTimer();
+  showToast('Авто-тема ' + (SETTINGS.autoTheme?'вкл':'выкл'), 'info', 1200);
+});
 document.getElementById('set-compact').addEventListener('click', () => { SETTINGS.compact = !SETTINGS.compact; saveSettings(SETTINGS); applyCompact(SETTINGS.compact); refreshSettingsUI(); showToast('Компактный ' + (SETTINGS.compact?'вкл':'выкл'), 'info', 1200); });
 document.getElementById('set-clear-cache').addEventListener('click', () => {
   if (confirm('Очистить кэш?')) {
-    const t = localStorage.getItem('steam_theme'); const s = localStorage.getItem(SETTINGS_KEY);
-    localStorage.clear(); indexedDB.deleteDatabase(IDB_NAME); _imgCache.clear();
-    if (t) localStorage.setItem('steam_theme', t);
-    if (s) localStorage.setItem(SETTINGS_KEY, s);
+    const t = safeStorage(() => localStorage.getItem('steam_theme'));
+    const s = safeStorage(() => localStorage.getItem(SETTINGS_KEY));
+    safeStorage(() => localStorage.clear());
+    safeStorage(() => indexedDB.deleteDatabase(IDB_NAME));
+    _imgCache.clear();
+    if (t) safeStorage(() => localStorage.setItem('steam_theme', t));
+    if (s) safeStorage(() => localStorage.setItem(SETTINGS_KEY, s));
     showToast('Кэш очищен', 'success');
   }
 });
 document.getElementById('set-clear-history').addEventListener('click', () => {
-  localStorage.removeItem('steam_history'); localStorage.removeItem('steam_last_id');
+  safeStorage(() => { localStorage.removeItem('steam_history'); localStorage.removeItem('steam_last_id'); });
   renderHistory(); showToast('История сброшена', 'success');
 });
 
 const avatarModal = document.getElementById('avatar-modal');
 avatarModal.addEventListener('click', e => { if (e.target === avatarModal) avatarModal.classList.remove('open'); });
+document.getElementById('avatar-modal-link').addEventListener('click', () => {
+  setTimeout(() => avatarModal.classList.remove('open'), 100);
+});
 const badgeModal = document.getElementById('badge-modal');
 badgeModal.addEventListener('click', e => { if (e.target === badgeModal) badgeModal.classList.remove('open'); });
 function openBadgeModal(b) {
@@ -1034,20 +1114,27 @@ function openBadgeModal(b) {
 }
 
 const steamidRow = document.getElementById('steamid-row');
-steamidRow.addEventListener('click', () => {
+steamidRow.addEventListener('click', async () => {
   const id = document.getElementById('steamid-text').textContent;
   if (!id || id === '—') return;
   haptic('medium');
-  navigator.clipboard.writeText(id).then(() => {
+  const ok = await copyText(id);
+  if (ok) {
     showToast('SteamID скопирован', 'success', 1500); soundSuccess();
     document.getElementById('steamid-copy-icon').textContent = '✅';
     setTimeout(() => { document.getElementById('steamid-copy-icon').textContent = '📋'; }, 1500);
-  }).catch(() => showToast('Ошибка', 'error'));
+  } else showToast('Не удалось скопировать', 'error');
 });
 
 function attachLongPress(el, text) {
   let t = null;
-  el.addEventListener('touchstart', () => { t = setTimeout(() => { haptic('medium'); navigator.clipboard.writeText(text).then(() => showToast('Скопировано: ' + text.slice(0,30), 'success', 1500)).catch(()=>{}); }, 600); }, {passive:true});
+  el.addEventListener('touchstart', () => {
+    t = setTimeout(async () => {
+      haptic('medium');
+      const ok = await copyText(text);
+      if (ok) showToast('Скопировано: ' + text.slice(0,30), 'success', 1500);
+    }, 600);
+  }, {passive:true});
   el.addEventListener('touchend', () => clearTimeout(t), {passive:true});
   el.addEventListener('touchmove', () => clearTimeout(t), {passive:true});
   el.addEventListener('contextmenu', e => e.preventDefault());
@@ -1067,14 +1154,14 @@ let _breadcrumbPath = [];
 const HISTORY_KEY = 'steam_history';
 const FAV_KEY = 'steam_favorites';
 const COLLAPSED_KEY = 'steam_collapsed';
-function getHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch(e) { return []; } }
-function getFavorites() { try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch(e) { return []; } }
-function getCollapsed() { try { return JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '{}'); } catch(e) { return {}; } }
-function setCollapsed(o) { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(o)); }
+function getHistory() { return safeStorage(() => JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'), []); }
+function getFavorites() { return safeStorage(() => JSON.parse(localStorage.getItem(FAV_KEY) || '[]'), []); }
+function getCollapsed() { return safeStorage(() => JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '{}'), {}); }
+function setCollapsed(o) { safeStorage(() => localStorage.setItem(COLLAPSED_KEY, JSON.stringify(o))); }
 
 function addToHistory(id) {
   let h = getHistory().filter(x => x !== id); h.unshift(id); h = h.slice(0, 10);
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); renderHistory();
+  safeStorage(() => localStorage.setItem(HISTORY_KEY, JSON.stringify(h))); renderHistory();
 }
 function renderHistory() {
   const h = getHistory(); const row = document.getElementById('history-row');
@@ -1083,7 +1170,7 @@ function renderHistory() {
   h.forEach(id => {
     const chip = document.createElement('div'); chip.className = 'history-chip';
     chip.textContent = id.length > 12 ? id.slice(0,8) + '...' + id.slice(-3) : id;
-    chip.addEventListener('click', () => { haptic('light'); soundClick(); input.value = id; loadBtn.click(); });
+    chip.addEventListener('click', () => { haptic('light'); soundClick(); input.value = id; triggerLoad(); });
     row.appendChild(chip);
   });
 }
@@ -1096,9 +1183,9 @@ function renderFavorites() {
     chip.innerHTML = `⭐ ${escapeHtml(fav.name)} <span class="remove">×</span>`;
     chip.addEventListener('click', e => {
       if (e.target.classList.contains('remove')) { e.stopPropagation(); haptic('medium'); soundClick();
-        localStorage.setItem(FAV_KEY, JSON.stringify(getFavorites().filter(x => x.id !== fav.id)));
+        safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(getFavorites().filter(x => x.id !== fav.id))));
         renderFavorites(); return; }
-      haptic('light'); soundClick(); input.value = fav.id; loadBtn.click();
+      haptic('light'); soundClick(); input.value = fav.id; triggerLoad();
     });
     row.appendChild(chip);
   });
@@ -1115,17 +1202,33 @@ const backBtn = document.getElementById('back-btn');
 const tabbar = document.getElementById('tabbar');
 
 const profileStack = []; let currentLoadedId = null;
+const LOAD_BTN_TEXT = 'Показать статистику';
+
+function triggerLoad() {
+  if (loadBtn.disabled) {
+    showToast('Подождите, идёт загрузка', 'warning', 1500);
+    return;
+  }
+  loadBtn.click();
+}
 
 backBtn.addEventListener('click', () => {
   if (profileStack.length === 0) return;
   haptic('medium'); soundClick();
-  const prev = profileStack.pop(); currentLoadedId = prev;
+  let prev = null;
+  while (profileStack.length > 0) {
+    const p = profileStack.pop();
+    if (p !== currentLoadedId) { prev = p; break; }
+  }
+  if (!prev) { backBtn.classList.remove('visible'); return; }
   backBtn.classList.toggle('visible', profileStack.length > 0);
-  _breadcrumbPath = _breadcrumbPath.slice(0, -1); renderBreadcrumbs(_breadcrumbPath);
-  loadProfile(prev, false, true);
+  _breadcrumbPath = _breadcrumbPath.slice(0, -1);
+  renderBreadcrumbs(_breadcrumbPath);
+  input.value = prev;
+  loadProfile(prev, false, true, true);
 });
 
-const lastId = localStorage.getItem('steam_last_id');
+const lastId = safeStorage(() => localStorage.getItem('steam_last_id'));
 if (lastId) input.value = lastId;
 renderHistory(); renderFavorites();
 
@@ -1142,15 +1245,20 @@ document.querySelectorAll('.tabbar-item').forEach(item => {
   });
 });
 
-let swX = null, swY = null, swM = false;
-document.addEventListener('touchstart', e => { swX = e.touches[0].clientX; swY = e.touches[0].clientY; swM = false; }, {passive:true});
+/* ============ Swipe (ignoring horizontal scroll containers) ============ */
+let swX = null, swM = false, swIgnore = false;
+document.addEventListener('touchstart', e => {
+  swX = e.touches[0].clientX;
+  swM = false;
+  swIgnore = !!(e.target.closest && e.target.closest('.games-filter, .history-row, .fav-row, input, textarea, .modal'));
+}, {passive:true});
 document.addEventListener('touchmove', e => {
-  if (swX === null) return;
-  const dx = e.touches[0].clientX - swX; const dy = e.touches[0].clientY - swY;
-  if (!swM && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) swM = true;
+  if (swX === null || swIgnore) return;
+  const dx = e.touches[0].clientX - swX; const dy = e.touches[0].clientY - (e.touches[0].clientY);
+  if (!swM && Math.abs(dx) > 60) swM = true;
 }, {passive:true});
 document.addEventListener('touchend', e => {
-  if (!swM) { swX = null; return; }
+  if (!swM || swIgnore) { swX = null; swIgnore = false; return; }
   const dx = e.changedTouches[0].clientX - swX;
   const tabs = [{id:'top', top:true}, {id:'card-top-games'}, {id:'card-friends'}, {id:'card-plats'}, {id:'card-level'}];
   let cur = 0; let md = Infinity;
@@ -1169,7 +1277,7 @@ document.addEventListener('touchend', e => {
     if (t.top) window.scrollTo({top:0, behavior:'smooth'});
     else { const el = document.getElementById(t.id); if (el) el.scrollIntoView({behavior:'smooth', block:'start'}); }
   }
-  swX = null;
+  swX = null; swIgnore = false;
 }, {passive:true});
 
 const collapsedState = getCollapsed();
@@ -1193,9 +1301,10 @@ document.addEventListener('touchmove', e => {
 document.addEventListener('touchend', () => {
   if (pullIndicator.classList.contains('active')) {
     pullIndicator.classList.remove('active'); haptic('medium'); soundClick();
-    if (input.value.trim()) loadBtn.click();
+    if (input.value.trim()) triggerLoad();
   }
   pulling = false;
+  setTimeout(() => { if (!pullIndicator.classList.contains('active')) pullIndicator.textContent = '↓ Потяни для обновления'; }, 500);
 });
 
 function showError(msg) { errorEl.textContent = msg; errorEl.classList.remove('hidden'); showToast(msg, 'error', 4000); }
@@ -1215,25 +1324,33 @@ function setStatNow(el, value, suffix = '') {
   el.textContent = (typeof value === 'number' ? value.toLocaleString('ru') : value) + suffix;
 }
 
-/* ============ ✅ FIXED callApi (Bothost null-prefix) ============ */
-async function callApi(ep, body) {
-  const r = await fetch(ep, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(body)
-  });
-
+/* ============ callApi with timeout + Bothost null-prefix fix ============ */
+async function callApi(ep, body, timeoutMs = 30000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  let r;
+  try {
+    r = await fetch(ep, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+      signal: ctrl.signal
+    });
+  } catch(e) {
+    clearTimeout(t);
+    if (e.name === 'AbortError') throw new Error('Таймаут запроса (' + ep + ')');
+    throw e;
+  }
+  clearTimeout(t);
   const raw = await r.text();
 
   let d = null;
   let parsed = false;
 
-  // 1) Прямой парс
   try {
     d = JSON.parse(raw);
     parsed = true;
   } catch (e) {
-    // 2) Убираем BOM и null-префикс от Bothost
     const cleaned = raw.replace(/^\uFEFF/, '').replace(/^null\s*/, '').trim();
     if (cleaned && cleaned !== raw) {
       try {
@@ -1243,7 +1360,6 @@ async function callApi(ep, body) {
       } catch (e2) {}
     }
 
-    // 3) Fallback: вырезаем первый { ... } или [ ... ]
     if (!parsed) {
       const src = cleaned || raw;
       const start = src.search(/[\{\[]/);
@@ -1364,7 +1480,7 @@ document.getElementById('refresh-btn')?.addEventListener('click', async function
         body: JSON.stringify({steam_id: id})
       });
     } catch(_) {}
-    await loadProfile(id, false, false);
+    await loadProfile(id, false, false, true);
   } finally {
     this.textContent = '🔄 Обновить данные';
     this.disabled = false;
@@ -1471,46 +1587,68 @@ document.getElementById('fw-ach-btn').addEventListener('click', (e) => {
   toggleFw('fw_ach');
 });
 
-document.getElementById('export-csv').addEventListener('click', async () => {
+async function downloadExport(format) {
   haptic('medium'); soundClick();
+  if (!window.currentSteamId) { showToast('Сначала загрузите профиль', 'warning'); return; }
   try {
-    const resp = await fetch('/api/export/csv', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({steam_id: window.currentSteamId})});
-    const blob = await resp.blob(); const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = `steam_${window.currentSteamId}.csv`; a.click();
-    showToast('CSV скачан', 'success');
-  } catch(e) { showToast('Ошибка', 'error'); }
-});
-document.getElementById('export-json').addEventListener('click', async () => {
-  haptic('medium'); soundClick();
-  try {
-    const resp = await fetch('/api/export/json', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({steam_id: window.currentSteamId})});
-    const blob = await resp.blob(); const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = `steam_${window.currentSteamId}.json`; a.click();
-    showToast('JSON скачан', 'success');
-  } catch(e) { showToast('Ошибка', 'error'); }
-});
+    const resp = await fetch('/api/export/' + format, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({steam_id: window.currentSteamId})
+    });
+    if (!resp.ok) { showToast('Ошибка сервера ' + resp.status, 'error'); return; }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `steam_${window.currentSteamId}.${format}`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(format.toUpperCase() + ' скачан', 'success');
+  } catch(e) { showToast('Ошибка экспорта', 'error'); }
+}
+document.getElementById('export-csv').addEventListener('click', () => downloadExport('csv'));
+document.getElementById('export-json').addEventListener('click', () => downloadExport('json'));
 
-async function loadProfile(raw, pushToStack = true, slideIn = false) {
+/* ============ LOAD PROFILE ============ */
+let _avatarToken = 0;
+let _progInt = null, _timerInt = null;
+
+async function loadProfile(raw, pushToStack = true, slideIn = false, preserveBreadcrumbs = false) {
   if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
-  haptic('medium'); hideError(); clearLazy(); _gamesShownAll = false;
+  const token = ++_loadToken;
+  clearLazy();
+  if (_progInt) { clearInterval(_progInt); _progInt = null; }
+  if (_timerInt) { clearInterval(_timerInt); _timerInt = null; }
+
+  haptic('medium'); hideError(); _gamesShownAll = false; _currentSort = 'hours';
+  _lastGamesData = null;
+  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  document.querySelector('.filter-btn[data-sort="hours"]')?.classList.add('active');
+
   withViewTransition(() => { resultEl.classList.add('hidden'); compareCard.classList.add('hidden'); });
-  tabbar.classList.remove('visible'); loadingEl.classList.remove('hidden'); loadBtn.disabled = true;
+  tabbar.classList.remove('visible');
+  loadingEl.classList.remove('hidden');
+  loadBtn.disabled = true;
+  loadBtn.textContent = '⏳ Загрузка...';
 
   const prog = document.getElementById('top-progress');
   prog.classList.remove('done'); prog.style.width = '0%';
-  let pv = 0; const pi = setInterval(() => { pv += Math.random()*15; if (pv > 90) pv = 90; prog.style.width = pv + '%'; }, 300);
+  let pv = 0;
+  _progInt = setInterval(() => { pv += Math.random()*15; if (pv > 90) pv = 90; prog.style.width = pv + '%'; }, 300);
 
   const timerEl = document.getElementById('load-timer');
   const timerTime = document.getElementById('load-timer-time');
   let elapsed = 0;
   timerEl.classList.add('show'); timerTime.textContent = '0:00'; setStep('profile');
-  const ti = setInterval(() => { elapsed++; timerTime.textContent = `${Math.floor(elapsed/60)}:${String(elapsed%60).padStart(2,'0')}`; }, 1000);
+  _timerInt = setInterval(() => { elapsed++; timerTime.textContent = `${Math.floor(elapsed/60)}:${String(elapsed%60).padStart(2,'0')}`; }, 1000);
 
   if (pushToStack && currentLoadedId && currentLoadedId !== raw) {
-    profileStack.push(currentLoadedId); backBtn.classList.add('visible');
+    profileStack.push(currentLoadedId);
+    backBtn.classList.add('visible');
   }
 
   const avatarWrap = document.getElementById('avatar-wrap');
+  const avToken = ++_avatarToken;
   avatarWrap.innerHTML = '<img id="avatar" src="" alt="" class="hidden-img">';
   avatarWrap.classList.add('shimmer');
   const avatarImg = document.getElementById('avatar');
@@ -1535,28 +1673,49 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
   document.getElementById('qr-box').innerHTML = '<div class="skeleton" style="width:200px;height:200px;margin:10px auto"></div>';
   document.getElementById('show-all-games').classList.add('hidden');
   document.getElementById('common-content').innerHTML = '';
-  _lastGamesData = null;
 
   try {
     const profile = await callApi('/api/profile', {steam_id: raw, initData: tg?.initData || ''});
+    if (token !== _loadToken) return;
     const sid = profile.steam_id;
     window.currentSteamId = sid; window.currentNickname = profile.nickname;
     window.currentAvatar = profile.avatar; window.currentProfileUrl = profile.profile_url;
     currentLoadedId = sid;
-    localStorage.setItem('steam_last_id', raw); addToHistory(raw);
+    safeStorage(() => localStorage.setItem('steam_last_id', raw));
+    addToHistory(raw);
 
-    if (pushToStack && _breadcrumbPath.length > 0) _breadcrumbPath.push(profile.nickname);
-    else _breadcrumbPath = [profile.nickname];
-    renderBreadcrumbs(_breadcrumbPath);
+    // Дубликат на вершине стека при повторной загрузке того же
+    if (profileStack.length && profileStack[profileStack.length - 1] === sid) {
+      profileStack.pop();
+    }
+    backBtn.classList.toggle('visible', profileStack.length > 0);
+
+    if (!preserveBreadcrumbs) {
+      if (pushToStack && _breadcrumbPath.length > 0) {
+        _breadcrumbPath.push(profile.nickname);
+      } else {
+        _breadcrumbPath = [profile.nickname];
+      }
+      renderBreadcrumbs(_breadcrumbPath);
+    }
 
     if (profile.avatar) {
       const cu = await cachedImgSrc(profile.avatar);
-      avatarImg.onload = () => { avatarWrap.classList.remove('shimmer'); avatarImg.classList.remove('hidden-img'); };
-      avatarImg.onerror = () => { avatarWrap.classList.remove('shimmer'); avatarWrap.innerHTML = '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>'; };
+      if (token !== _loadToken || avToken !== _avatarToken) return;
+      avatarImg.onload = () => {
+        if (avToken !== _avatarToken) return;
+        avatarWrap.classList.remove('shimmer'); avatarImg.classList.remove('hidden-img');
+      };
+      avatarImg.onerror = () => {
+        if (avToken !== _avatarToken) return;
+        avatarWrap.classList.remove('shimmer');
+        avatarWrap.innerHTML = '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>';
+      };
       avatarImg.src = cu; cacheImg(profile.avatar);
       avatarWrap.onclick = () => {
         haptic('light'); soundClick();
-        document.getElementById('avatar-modal-img').src = profile.avatar;
+        const im = document.getElementById('avatar-modal-img');
+        im.src = profile.avatar;
         document.getElementById('avatar-modal-name').textContent = profile.nickname;
         document.getElementById('avatar-modal-link').href = profile.profile_url || '#';
         avatarModal.classList.add('open');
@@ -1568,7 +1727,7 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     }
 
     typewriter(document.getElementById('nickname'), profile.nickname, 35);
-    document.getElementById('country').textContent = '🌍 ' + profile.country;
+    document.getElementById('country').textContent = '🌍 ' + (profile.country || '—');
 
     const os = onlineText(profile.status || 0, profile.game_extrainfo || '');
     const osEl = document.getElementById('online-status');
@@ -1597,7 +1756,9 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
 
     withViewTransition(() => { resultEl.classList.remove('hidden'); compareCard.classList.remove('hidden'); });
     tabbar.classList.add('visible');
-    loadingEl.classList.add('hidden'); loadBtn.disabled = false;
+    loadingEl.classList.add('hidden');
+    loadBtn.disabled = false;
+    loadBtn.textContent = LOAD_BTN_TEXT;
     hapticNotify('success'); soundSuccess();
     showToast(`Профиль ${profile.nickname} загружен`, 'success', 2000);
 
@@ -1607,7 +1768,9 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
 
     setStepDone('profile'); setStep('games');
 
-    clearInterval(pi); clearInterval(ti); prog.style.width = '100%'; timerTime.textContent = '✅';
+    if (_progInt) { clearInterval(_progInt); _progInt = null; }
+    if (_timerInt) { clearInterval(_timerInt); _timerInt = null; }
+    prog.style.width = '100%'; timerTime.textContent = '✅';
     setTimeout(() => { prog.classList.add('done'); timerEl.classList.remove('show'); }, 2500);
 
     const wv = document.getElementById('watch-vac-btn');
@@ -1632,15 +1795,19 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
 
     initFriendButtons();
 
-    document.getElementById('share-btn').onclick = () => {
+    document.getElementById('share-btn').onclick = async () => {
       haptic('medium'); soundClick();
       const u = profile.profile_url; const t = `${profile.nickname} — Steam Stats`;
       if (tg?.openTelegramLink) tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(u)}&text=${encodeURIComponent(t)}`);
-      else navigator.clipboard.writeText(u).then(() => showToast('Скопировано', 'success'));
+      else {
+        const ok = await copyText(u);
+        if (ok) showToast('Скопировано', 'success');
+      }
     };
 
     setStep('prices');
-    async function loadPrices(attempt = 0) {
+    async function loadPrices(attempt = 0, tok) {
+      if (tok !== _loadToken) return;
       if (attempt > 90) {
         const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
         document.getElementById('pp-value').textContent = '—';
@@ -1650,41 +1817,49 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       }
       try {
         const p = await callApi('/api/prices', {steam_id: sid});
+        if (tok !== _loadToken) return;
         const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
         if (p.status === 'loading' || (p.hint && p.hint.indexOf('⏳') >= 0)) {
           document.getElementById('pp-value').textContent = '⏳';
           document.getElementById('pp-sub').textContent = p.hint || 'Считаю цены...';
-          setTimeout(() => loadPrices(attempt + 1), 5000);
+          setTimeout(() => loadPrices(attempt + 1, tok), 5000);
           return;
         }
-        document.getElementById('pp-value').textContent = Math.round(p.total_rub).toLocaleString('ru') + ' ₽';
+        if (p.total_rub == null) {
+          document.getElementById('pp-value').textContent = '—';
+        } else {
+          document.getElementById('pp-value').textContent = Math.round(p.total_rub).toLocaleString('ru') + ' ₽';
+        }
         let s = `Проверено ${p.checked} игр`;
         if (p.hint) s = p.hint;
         else s += ` • платных ${p.priced} • бесплатных ${p.free}`;
         document.getElementById('pp-sub').textContent = s;
         setStepDone('prices');
       } catch(e) {
-        if (attempt < 5) { setTimeout(() => loadPrices(attempt + 1), 3000); return; }
+        if (tok !== _loadToken) return;
+        if (attempt < 5) { setTimeout(() => loadPrices(attempt + 1, tok), 3000); return; }
         const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
         document.getElementById('pp-value').textContent = '—';
         document.getElementById('pp-sub').textContent = 'Не удалось. Нажми «Обновить»';
         setStepDone('prices');
       }
     }
-    loadPrices();
+    loadPrices(0, token);
 
-    const waitAch = async (n=0) => {
-      if (n > 120) return;
+    const waitAch = async (n, tok) => {
+      if (tok !== _loadToken || n > 120) return;
       try {
         const a = await callApi('/api/achievements', {steam_id: sid});
-        if (a.status === 'loading') { setTimeout(() => waitAch(n+1), 4000); return; }
+        if (tok !== _loadToken) return;
+        if (a.status === 'loading') { setTimeout(() => waitAch(n+1, tok), 4000); return; }
         animateNumber(document.getElementById('stat-ach'), a.total_achievements || 0);
-      } catch(_) { setTimeout(() => waitAch(n+1), 4000); }
+      } catch(_) { if (tok === _loadToken) setTimeout(() => waitAch(n+1, tok), 4000); }
     };
-    waitAch();
+    waitAch(0, token);
 
-    registerLazy('level-content', () => {
+    registerLazy('level-content', (tok) => {
       callApi('/api/badges', {steam_id: sid}).then(b => {
+        if (tok !== _loadToken) return;
         const c = document.getElementById('level-content');
         if (!b.level && (!b.badges || b.badges.length === 0)) {
           morphTo(c, emptyState('Уровень скрыт', 'Профиль приватный или пусто', 'lock'));
@@ -1743,6 +1918,7 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
         }
         morphTo(c, h);
         setTimeout(() => {
+          if (tok !== _loadToken) return;
           const ring = c.querySelector('.level-circle .lc-fg');
           if (ring) ring.style.strokeDashoffset = ring.dataset.offset;
           const bar = c.querySelector('.level-meta-bar > div');
@@ -1751,11 +1927,15 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
             t.addEventListener('click', () => openBadgeModal(b.badges[parseInt(t.dataset.badge)]));
           });
         }, 120);
-      }).catch(e => morphTo(document.getElementById('level-content'), emptyState('Уровень недоступен', e.message, 'lock')));
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('level-content'), emptyState('Уровень недоступен', e.message, 'lock'));
+      });
     });
 
-    registerLazy('goals-content', () => {
+    registerLazy('goals-content', (tok) => {
       callApi('/api/goals', {steam_id: sid}).then(g => {
+        if (tok !== _loadToken) return;
         const c = document.getElementById('goals-content');
         if (!g.goals?.length) { morphTo(c, emptyState('Все выполнено!', 'Отличная работа!', 'ghost')); return; }
         let h = '';
@@ -1768,11 +1948,15 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
             <div class="goal-progress">${goal.current} ${goal.unit}</div></div></div>`;
         });
         morphTo(c, h);
-      }).catch(e => morphTo(document.getElementById('goals-content'), emptyState('Не удалось', e.message, 'lock')));
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('goals-content'), emptyState('Не удалось', e.message, 'lock'));
+      });
     });
 
-    registerLazy('recent-content', () => {
+    registerLazy('recent-content', (tok) => {
       callApi('/api/games', {steam_id: sid}).then(g => {
+        if (tok !== _loadToken) return;
         const c = document.getElementById('recent-content');
         const rec = (g.top || []).filter(x => x.hours_2weeks > 0).sort((a,b) => b.hours_2weeks - a.hours_2weeks);
         if (rec.length === 0) { morphTo(c, emptyState('Не играл за 2 недели', '', 'ghost')); return; }
@@ -1784,12 +1968,16 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
             <span class="game-hours">${gg.hours_2weeks} ч</span></div>`;
         });
         morphTo(c, h);
-        setTimeout(() => { c.querySelectorAll('.game-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
-      }).catch(e => morphTo(document.getElementById('recent-content'), emptyState('Ошибка', e.message, 'ghost')));
+        setTimeout(() => { if (tok !== _loadToken) return; c.querySelectorAll('.game-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('recent-content'), emptyState('Ошибка', e.message, 'ghost'));
+      });
     });
 
-    registerLazy('genres-content', () => {
+    registerLazy('genres-content', (tok) => {
       callApi('/api/genres', {steam_id: sid}).then(g => {
+        if (tok !== _loadToken) return;
         const c = document.getElementById('genres-content');
         if (!g.genres?.length) { morphTo(c, emptyState('Жанры недоступны', '', 'ghost')); return; }
         const max = g.genres[0].hours || 1;
@@ -1802,11 +1990,15 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
             <div class="goal-progress">${gn.games} игр • ${gn.hours} ч</div></div></div>`;
         });
         morphTo(c, h);
-      }).catch(e => morphTo(document.getElementById('genres-content'), emptyState('Ошибка', e.message, 'ghost')));
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('genres-content'), emptyState('Ошибка', e.message, 'ghost'));
+      });
     });
 
-    registerLazy('history-content', () => {
+    registerLazy('history-content', (tok) => {
       callApi('/api/history', {steam_id: sid}).then(h => {
+        if (tok !== _loadToken) return;
         const c = document.getElementById('history-content');
         if (h.hint && (!h.snapshots || h.snapshots.length === 0)) { morphTo(c, emptyState('История пуста', h.hint, 'ghost')); return; }
         let html = '';
@@ -1820,11 +2012,15 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
           html += `<div class="game-row"><span class="game-name">💎 Платин</span><span class="game-hours" style="color:${col(h.diff.plats)}">${fmt(h.diff.plats)}</span></div>`;
         } else html = '<div class="info-line">История собирается. Заходи через неделю.</div>';
         morphTo(c, html);
-      }).catch(e => morphTo(document.getElementById('history-content'), emptyState('Ошибка', e.message, 'ghost')));
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('history-content'), emptyState('Ошибка', e.message, 'ghost'));
+      });
     });
 
-    registerLazy('friends-content', () => {
+    registerLazy('friends-content', (tok) => {
       callApi('/api/friends', {steam_id: sid}).then(f => {
+        if (tok !== _loadToken) return;
         const c = document.getElementById('friends-content');
         if (!f.total || f.total === 0) { morphTo(c, emptyState('Друзья недоступны', f.hint || 'Скрыто или пусто', 'lock')); return; }
         c.innerHTML = `<div class="friend-categories">
@@ -1857,16 +2053,21 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
         render();
         const si = document.getElementById('friend-search');
         if (si) si.addEventListener('input', debounce(e => render(e.target.value), 300));
-      }).catch(e => morphTo(document.getElementById('friends-content'), emptyState('Друзья недоступны', e.message, 'lock')));
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('friends-content'), emptyState('Друзья недоступны', e.message, 'lock'));
+      });
     });
 
-    registerLazy('top-games', () => {
+    registerLazy('top-games', (tok) => {
       callApi('/api/games', {steam_id: sid}).then(g => {
+        if (tok !== _loadToken) return;
         setStepDone('games'); setStep('ach');
         _lastGamesData = g.top || []; renderGamesList();
         const cv = document.getElementById('hours-chart');
         if (cv) loadChartJS().then(() => {
-          if (window._hoursChart) window._hoursChart.destroy();
+          if (tok !== _loadToken) return;
+          if (window._hoursChart) { try { window._hoursChart.destroy(); } catch(e){} window._hoursChart = null; }
           const t10 = (g.top || []).slice(0,10);
           const st = getComputedStyle(document.documentElement);
           const ac = st.getPropertyValue('--accent').trim() || '#e94560';
@@ -1881,7 +2082,11 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
                              x:{ticks:{color:tx, font:{size:9}}, grid:{display:false}}}}
           });
         }).catch(() => {});
-      }).catch(e => { morphTo(document.getElementById('top-games'), emptyState('Ошибка загрузки игр', e.message, 'ghost')); setStepDone('games'); });
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('top-games'), emptyState('Ошибка загрузки игр', e.message, 'ghost'));
+        setStepDone('games');
+      });
     });
 
     const _ftContent = document.getElementById('friends-top-content');
@@ -1890,6 +2095,7 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       this.disabled = true; this.textContent = '⏳ Загружаю...';
       try {
         const r = await callApi('/api/friends_top', {steam_id: sid});
+        if (token !== _loadToken) return;
         if (!r.top?.length) { morphTo(_ftContent, emptyState('Нет данных', '', 'lock')); return; }
         let h = '';
         r.top.forEach((f, i) => {
@@ -1900,12 +2106,14 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
         });
         morphTo(_ftContent, h);
         setTimeout(() => {
+          if (token !== _loadToken) return;
           _ftContent.querySelectorAll('.friend-row[data-sid]').forEach(r => r.addEventListener('click', () => {
             const s = r.dataset.sid; if (!s) return;
             haptic('medium'); soundClick(); input.value = s; loadProfile(s, true, true);
           }));
         }, 100);
       } catch(e) {
+        if (token !== _loadToken) return;
         morphTo(_ftContent, emptyState('Ошибка', e.message, 'ghost'));
       }
     };
@@ -1915,16 +2123,18 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
     document.getElementById('load-inv-btn').onclick = async function() {
       this.disabled = true; this.textContent = '⏳ Загружаю...';
       try {
-        const inv = await callApi('/api/inventory', {steam_id: sid});
+        const inv = await callApi('/api/inventory', {steam_id: sid}, 60000);
+        if (token !== _loadToken) return;
         if (!inv.top?.length) { morphTo(_invContent, emptyState('Инвентарь пуст', inv.hint || 'Скрыт или пусто', 'lock')); return; }
         let h = `<div class="info-line">📦 Предметов: <b>${inv.total_count}</b></div>
-          <div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 ${Math.round(inv.total_rub).toLocaleString('ru')} ₽</div>`;
+          <div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 ${Math.round(inv.total_rub || 0).toLocaleString('ru')} ₽</div>`;
         inv.top.forEach((it) => {
           const ic = it.icon ? `https://community.cloudflare.steamstatic.com/economy/image/${it.icon}/64fx64f` : '';
-          h += `<div class="inv-row"><span class="inv-name">${ic ? `<img class="inv-icon" src="${ic}" loading="lazy">` : ''}${escapeHtml(it.name)}${it.amount > 1 ? ` ×${it.amount}` : ''}</span><span class="inv-price">${Math.round(it.total).toLocaleString('ru')} ₽</span></div>`;
+          h += `<div class="inv-row"><span class="inv-name">${ic ? `<img class="inv-icon" src="${ic}" loading="lazy">` : ''}${escapeHtml(it.name)}${it.amount > 1 ? ` ×${it.amount}` : ''}</span><span class="inv-price">${Math.round(it.total || 0).toLocaleString('ru')} ₽</span></div>`;
         });
         morphTo(_invContent, h);
       } catch(e) {
+        if (token !== _loadToken) return;
         morphTo(_invContent, emptyState('Ошибка', e.message, 'ghost'));
       }
     };
@@ -1935,6 +2145,7 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
       this.disabled = true; this.textContent = '⏳ Загружаю...';
       try {
         const w = await callApi('/api/wishlist', {steam_id: sid});
+        if (token !== _loadToken) return;
         if (!w.items?.length) { morphTo(_wlContent, emptyState('Wishlist пуст', w.hint || 'Скрыт или пусто', 'lock')); return; }
         let h = `<div class="info-line">🌐 Всего: <b>${w.count}</b> игр</div>`;
         if (w.total_rub > 0) h += `<div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 Топ-${w.shown}: ${Math.round(w.total_rub).toLocaleString('ru')} ₽</div>`;
@@ -1948,12 +2159,14 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
         });
         morphTo(_wlContent, h);
       } catch(e) {
+        if (token !== _loadToken) return;
         morphTo(_wlContent, emptyState('Ошибка', e.message, 'ghost'));
       }
     };
 
-    registerLazy('cs2-stats-content', () => {
+    registerLazy('cs2-stats-content', (tok) => {
       callApi('/api/cs2_stats', {steam_id: sid}).then(r => {
+        if (tok !== _loadToken) return;
         const c = document.getElementById('cs2-stats-content');
         if (!r.games?.length) { morphTo(c, emptyState('Нет статистики CS2', 'Игра не запускалась или скрыто', 'ghost')); return; }
         let h = '';
@@ -1966,11 +2179,15 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
           });
         });
         morphTo(c, h);
-      }).catch(e => morphTo(document.getElementById('cs2-stats-content'), emptyState('CS2 недоступно', e.message, 'ghost')));
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('cs2-stats-content'), emptyState('CS2 недоступно', e.message, 'ghost'));
+      });
     });
 
-    registerLazy('rarity-content', () => {
+    registerLazy('rarity-content', (tok) => {
       callApi('/api/rarity', {steam_id: sid}).then(r => {
+        if (tok !== _loadToken) return;
         const c = document.getElementById('rarity-content');
         const pctStr = r.percentile_str || (r.percentile + '%');
         let h = `<div class="info-line" style="font-size:1.3em;font-weight:700;color:var(--accent);padding:12px 0 4px">${escapeHtml(r.rank)}</div>
@@ -1990,10 +2207,13 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
             Просканировано: ${r.scanned || 0} игр
           </div>`;
         morphTo(c, h);
-      }).catch(e => morphTo(document.getElementById('rarity-content'), emptyState('Ошибка', e.message, 'ghost')));
+      }).catch(e => {
+        if (tok !== _loadToken) return;
+        morphTo(document.getElementById('rarity-content'), emptyState('Ошибка', e.message, 'ghost'));
+      });
     });
 
-    registerLazy('plats-list', () => {
+    registerLazy('plats-list', (tok) => {
       const c0 = document.getElementById('plats-list');
       const info0 = document.getElementById('plat-info');
       info0.innerHTML = '⏳ Сканирую достижения...';
@@ -2001,9 +2221,11 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
 
       let attempts = 0;
       const pollAch = async () => {
+        if (tok !== _loadToken) return;
         attempts++;
         try {
-          const a = await callApi('/api/achievements', {steam_id: sid});
+          const a = await callApi('/api/achievements', {steam_id: sid}, 60000);
+          if (tok !== _loadToken) return;
           if (a.status === 'loading') {
             const p = a.progress || {};
             if (p.total > 0) {
@@ -2031,19 +2253,21 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
               <span class="game-hours">${p.achieved}/${p.total} • ${p.hours} ч</span></div>`;
           });
           morphTo(c, h);
-          setTimeout(() => c.querySelectorAll('[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)), 100);
+          setTimeout(() => { if (tok !== _loadToken) return; c.querySelectorAll('[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
         } catch(e) {
+          if (tok !== _loadToken) return;
           info0.innerHTML = '⚠️ Ошибка: ' + e.message;
         }
       };
       pollAch();
     });
 
-    registerLazy('rare-list', () => {
+    registerLazy('rare-list', (tok) => {
       const check = async (n=0) => {
-        if (n > 120) return;
+        if (tok !== _loadToken || n > 120) return;
         try {
           const a = await callApi('/api/achievements', {steam_id: sid});
+          if (tok !== _loadToken) return;
           if (a.status === 'loading') {
             setTimeout(() => check(n+1), 3000);
             return;
@@ -2061,16 +2285,20 @@ async function loadProfile(raw, pushToStack = true, slideIn = false) {
           });
           morphTo(c, h);
         } catch(e) {
-          setTimeout(() => check(n+1), 3000);
+          if (tok === _loadToken) setTimeout(() => check(n+1), 3000);
         }
       };
       check();
     });
 
   } catch (e) {
-    clearInterval(pi); clearInterval(ti);
+    if (token !== _loadToken) return;
+    if (_progInt) { clearInterval(_progInt); _progInt = null; }
+    if (_timerInt) { clearInterval(_timerInt); _timerInt = null; }
     prog.classList.add('done'); timerEl.classList.remove('show');
-    loadingEl.classList.add('hidden'); loadBtn.disabled = false;
+    loadingEl.classList.add('hidden');
+    loadBtn.disabled = false;
+    loadBtn.textContent = LOAD_BTN_TEXT;
     hideError(); showError(e.message || 'Ошибка загрузки');
     hapticNotify('error'); soundError();
     withViewTransition(() => { resultEl.classList.add('hidden'); });
@@ -2081,10 +2309,13 @@ document.getElementById('common-btn')?.addEventListener('click', async () => {
   haptic('medium'); soundClick();
   const id2 = document.getElementById('common-id').value.trim();
   if (!id2) { showToast('Введите SteamID друга', 'warning'); return; }
+  if (!window.currentSteamId) { showToast('Сначала загрузите профиль', 'warning'); return; }
   const c = document.getElementById('common-content');
   c.innerHTML = '<div class="progress-bar"></div>';
+  const myId = window.currentSteamId;
   try {
-    const r = await callApi('/api/common_games', {steam_id: window.currentSteamId, steam_id2: id2});
+    const r = await callApi('/api/common_games', {steam_id: myId, steam_id2: id2});
+    if (myId !== window.currentSteamId) return;
     if (!r.count) { morphTo(c, emptyState('Общих игр нет', `У первого: ${r.games_1}, у второго: ${r.games_2}`, 'ghost')); return; }
     let h = `<div class="info-line">🔗 Общих игр: <b>${r.count}</b> • Библиотеки: ${r.games_1} / ${r.games_2}</div>`;
     r.items.slice(0, 20).forEach((g, i) => {
@@ -2094,7 +2325,7 @@ document.getElementById('common-btn')?.addEventListener('click', async () => {
         <span class="game-hours">${g.hours_1} / ${g.hours_2} ч</span></div>`;
     });
     morphTo(c, h);
-    setTimeout(() => c.querySelectorAll('[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)), 100);
+    setTimeout(() => { if (myId !== window.currentSteamId) return; c.querySelectorAll('[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
   } catch(e) { morphTo(c, emptyState('Ошибка', e.message, 'ghost')); }
 });
 
@@ -2137,11 +2368,11 @@ favBtn.addEventListener('click', () => {
   const favs = getFavorites();
   const exists = favs.find(f => f.id === window.currentSteamId);
   if (exists) {
-    localStorage.setItem(FAV_KEY, JSON.stringify(favs.filter(f => f.id !== window.currentSteamId)));
+    safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(favs.filter(f => f.id !== window.currentSteamId))));
     showToast('Удалено из избранного', 'info');
   } else {
     favs.unshift({id: window.currentSteamId, name: window.currentNickname || window.currentSteamId});
-    localStorage.setItem(FAV_KEY, JSON.stringify(favs.slice(0, 20)));
+    safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(favs.slice(0, 20))));
     showToast('Добавлено в избранное', 'success');
   }
   renderFavorites();
@@ -2152,11 +2383,9 @@ loadBtn.addEventListener('click', () => {
   if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
   loadProfile(raw, true, false);
 });
-input.addEventListener('keypress', e => { if (e.key === 'Enter') loadBtn.click(); });
+input.addEventListener('keydown', e => { if (e.key === 'Enter') loadBtn.click(); });
 
-if (tg) {
-  try { tg.setHeaderColor('#0f0f1e'); tg.setBackgroundColor('#0f0f1e'); } catch(e) {}
-}
+updateTgHeader();
 </script>
 </body>
 </html>
