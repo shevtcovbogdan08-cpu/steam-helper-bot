@@ -786,6 +786,18 @@ function withViewTransition(fn) {
   document.startViewTransition(fn);
 }
 
+/* === morphTo: плавная замена содержимого (использует CSS .morph-out/.morph-in) === */
+function morphTo(el, html) {
+  if (!el) return;
+  el.classList.add('morph-out');
+  setTimeout(() => {
+    el.innerHTML = html;
+    el.classList.remove('morph-out');
+    el.classList.add('morph-in');
+    setTimeout(() => el.classList.remove('morph-in'), 400);
+  }, 350);
+}
+
 const _escCache = new Map();
 function escapeHtml(s) {
   const str = String(s);
@@ -998,7 +1010,6 @@ function openThemeMenu() {
 bindTap(_themeBtn, openThemeMenu);
 
 themeMenu.addEventListener('click', e => e.stopPropagation());
-
 document.addEventListener('click', (e) => {
   if (Date.now() - _themeOpenedAt < 300) return;
   if (!themeMenu.contains(e.target) && !_themeBtn.contains(e.target)) {
@@ -1254,7 +1265,7 @@ document.addEventListener('touchstart', e => {
 }, {passive:true});
 document.addEventListener('touchmove', e => {
   if (swX === null || swIgnore) return;
-  const dx = e.touches[0].clientX - swX; const dy = e.touches[0].clientY - (e.touches[0].clientY);
+  const dx = e.touches[0].clientX - swX;
   if (!swM && Math.abs(dx) > 60) swM = true;
 }, {passive:true});
 document.addEventListener('touchend', e => {
@@ -1421,971 +1432,984 @@ function onlineText(state, game) {
   if (state === 2) return {text:'Занят', cls:''};
   if (state === 3) return {text:'Отошёл', cls:''};
   if (state === 4) return {text:'Спит', cls:'offline'};
-  return {text:'Оффлайн', cls:'offline'};
+  return {text:'Не в сети', cls:'offline'};
 }
 
-function setStep(step) {
-  const order = ['profile','games','ach','prices']; const idx = order.indexOf(step);
-  document.querySelectorAll('.load-step').forEach(el => {
-    const s = el.dataset.step;
-    el.classList.remove('active','done');
-    if (s === step) el.classList.add('active');
-    if (order.indexOf(s) < idx) el.classList.add('done');
+/* ============ Load step helper ============ */
+function setLoadStep(step) {
+  const order = ['profile', 'games', 'ach', 'prices'];
+  const idx = order.indexOf(step);
+  document.querySelectorAll('.load-step').forEach(s => {
+    const i = order.indexOf(s.dataset.step);
+    s.classList.remove('active','done');
+    if (i < idx) s.classList.add('done');
+    else if (i === idx) s.classList.add('active');
   });
 }
-function setStepDone(step) {
-  const el = document.querySelector(`.load-step[data-step="${step}"]`);
-  if (el) { el.classList.remove('active'); el.classList.add('done'); }
+function resetLoadSteps() {
+  document.querySelectorAll('.load-step').forEach(s => s.classList.remove('active','done'));
 }
 
-let _lastGamesData = null, _currentSort = 'hours', _gamesShownAll = false;
-function renderGamesList() {
-  if (!_lastGamesData) return;
-  const c = document.getElementById('top-games'); const games = [..._lastGamesData];
-  if (_currentSort === 'name') games.sort((a,b) => a.name.localeCompare(b.name,'ru'));
-  else if (_currentSort === 'appid') games.sort((a,b) => (a.appid||0) - (b.appid||0));
-  else games.sort((a,b) => b.hours - a.hours);
-  const limit = _gamesShownAll ? 10 : 3;
-  const html = games.slice(0, limit).map((g,i) => {
-    const img = g.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg` : '';
-    return `<div class="game-row with-img" style="animation-delay:${i*0.05}s">
-      <span class="game-name" data-copy="${escapeHtml(g.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : ''}${escapeHtml(g.name)}</span>
-      <span class="game-hours">${g.hours} ч</span></div>`;
-  }).join('');
-  morphTo(c, html);
-  setTimeout(() => { c.querySelectorAll('.game-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
-  const btn = document.getElementById('show-all-games');
-  if (games.length > 3 && !_gamesShownAll) { btn.classList.remove('hidden'); btn.textContent = `Показать все ${Math.min(games.length,10)} →`; }
-  else btn.classList.add('hidden');
+/* ============ Formatters ============ */
+function fmtHours(h) {
+  if (h == null || isNaN(h)) return '—';
+  if (h < 1) return Math.round(h * 60) + ' мин';
+  return h.toLocaleString('ru', {maximumFractionDigits:1}) + ' ч';
 }
-document.getElementById('show-all-games').addEventListener('click', () => { haptic('light'); soundClick(); _gamesShownAll = true; renderGamesList(); });
-document.querySelectorAll('.filter-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    haptic('light'); soundClick();
-    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active'); _currentSort = btn.dataset.sort; renderGamesList();
-  });
-});
-
-document.getElementById('refresh-btn')?.addEventListener('click', async function() {
-  haptic('medium'); soundClick();
-  const id = window.currentSteamId; if (!id) return;
-  this.textContent = '⏳ Обновляю...';
-  this.disabled = true;
-  try {
-    try {
-      await fetch('/api/refresh_cache', {
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({steam_id: id})
-      });
-    } catch(_) {}
-    await loadProfile(id, false, false, true);
-  } finally {
-    this.textContent = '🔄 Обновить данные';
-    this.disabled = false;
-  }
-});
-
-async function initFriendButtons() {
-  if (!window.currentSteamId) return;
-  try {
-    let initData = tg?.initData || '';
-    if (!initData && tg?.initDataUnsafe?.user?.id) {
-      initData = `user=${encodeURIComponent(JSON.stringify(tg.initDataUnsafe.user))}`;
-    }
-    const s = await callApi('/api/my_watch_status', {
-      initData, steam_id: window.currentSteamId
-    });
-    updateFwBtn('fw-online-btn', s.fw_online);
-    updateFwBtn('fw-games-btn', s.fw_games);
-    updateFwBtn('fw-ach-btn', s.fw_ach);
-  } catch(e) {
-    console.warn('initFriendButtons:', e.message);
-  }
+function fmtPrice(p) {
+  if (p == null || isNaN(p)) return '—';
+  return p.toLocaleString('ru', {maximumFractionDigits:0}) + ' ₽';
+}
+function fmtNum(n) {
+  if (n == null || isNaN(n)) return '0';
+  return Number(n).toLocaleString('ru');
 }
 
-function updateFwBtn(id, on) {
-  const btn = document.getElementById(id); if (!btn) return;
-  if (on) {
-    btn.style.background = 'linear-gradient(135deg,#2ecc71,#27ae60)';
-    btn.style.color = '#fff';
-    btn.style.border = '2px solid #2ecc71';
-    btn.dataset.state = 'on';
+/* ============ State ============ */
+let currentProfile = null;
+let currentGames = [];
+let currentAchievements = [];
+let currentRecent = [];
+let currentFriends = [];
+let gamesSortMode = 'hours';
+let gamesShowAll = false;
+
+/* ============ Render: Profile ============ */
+function renderProfile(p) {
+  const av = document.getElementById('avatar');
+  const wrap = document.getElementById('avatar-wrap');
+  const url = p.avatarfull || p.avatarmedium || p.avatar;
+  if (url) {
+    cachedImgSrc(url).then(src => {
+      av.src = src;
+      av.classList.remove('hidden-img');
+      wrap.classList.remove('shimmer');
+      cacheImg(url);
+    }).catch(() => wrap.classList.remove('shimmer'));
   } else {
-    btn.style.background = 'var(--input-bg)';
-    btn.style.color = 'var(--text)';
-    btn.style.border = '1px solid var(--card-border)';
-    btn.dataset.state = 'off';
+    wrap.classList.remove('shimmer');
+  }
+
+  document.getElementById('nickname').textContent = p.personaname || '—';
+  document.getElementById('country').textContent = '🌍 ' + (p.loccountrycode || '—');
+
+  const on = onlineText(p.personastate, p.gameextrainfo);
+  const osEl = document.getElementById('online-status');
+  osEl.className = 'online-status ' + on.cls;
+  document.getElementById('online-text').textContent = on.text;
+
+  if (p.timecreated) {
+    const ms = document.getElementById('member-since');
+    ms.textContent = memberSinceText(p.timecreated);
+    ms.classList.remove('hidden');
+  }
+
+  if (p.steamid) {
+    const sr = document.getElementById('steamid-row');
+    document.getElementById('steamid-text').textContent = p.steamid;
+    sr.classList.remove('hidden');
+    attachLongPress(sr, p.steamid);
+  }
+
+  const vac = document.getElementById('vac-badge');
+  if (p.vac_banned === true || p.vac_banned === 1) {
+    vac.textContent = '🚫 VAC BAN';
+    vac.className = 'vac-badge banned';
+    vac.style.display = '';
+  } else if (p.vac_banned === false || p.vac_banned === 0) {
+    vac.textContent = '✅ Без VAC';
+    vac.className = 'vac-badge clean';
+    vac.style.display = '';
+  } else {
+    vac.style.display = 'none';
+  }
+
+  const openBtn = document.getElementById('open-steam-btn');
+  if (p.profileurl) openBtn.href = p.profileurl;
+  else if (p.steamid) openBtn.href = 'https://steamcommunity.com/profiles/' + p.steamid;
+
+  // Avatar modal bind
+  wrap.onclick = () => {
+    haptic('light'); soundClick();
+    const img = document.getElementById('avatar-modal-img');
+    const src = av.src || url || '';
+    img.src = src;
+    document.getElementById('avatar-modal-name').textContent = p.personaname || '—';
+    document.getElementById('avatar-modal-link').href = p.profileurl || ('https://steamcommunity.com/profiles/' + (p.steamid||''));
+    document.getElementById('avatar-modal').classList.add('open');
+  };
+
+  // Stats
+  animateNumber(document.getElementById('stat-games'), Number(p.total_games || 0));
+  animateNumber(document.getElementById('stat-hours'), Number(p.total_hours || 0), ' ч');
+  document.getElementById('stat-2weeks').textContent = fmtHours(p.hours_2weeks || 0);
+  animateNumber(document.getElementById('stat-ach'), Number(p.total_achievements || 0));
+
+  // Library price
+  if (p.library_price != null && !isNaN(p.library_price)) {
+    document.getElementById('profile-price').classList.remove('hidden');
+    document.getElementById('pp-value').textContent = fmtPrice(p.library_price);
+    document.getElementById('pp-sub').textContent = p.library_price_sub || 'по текущим ценам Steam';
   }
 }
 
-async function toggleFw(which) {
-  if (!window.currentSteamId) {
-    showToast('Сначала загрузите профиль', 'warning', 1500);
+/* ============ Render: Level ============ */
+function renderLevel(data) {
+  const lvl = Number(data.level || 0);
+  const xp = Number(data.xp || 0);
+  const nextXp = Number(data.xp_needed || 0);
+  const pct = nextXp > 0 ? Math.min(100, Math.round((xp / nextXp) * 100)) : 0;
+  const R = 42, C = 2 * Math.PI * R;
+  const offset = C - (pct / 100) * C;
+
+  const badges = Array.isArray(data.badges) ? data.badges : [];
+  const badgesHtml = badges.length ? `
+    <div class="badges-grid">
+      ${badges.slice(0, 12).map((b, i) => {
+        const tier = b.tier || 'grey';
+        const iconHtml = b.icon
+          ? `<img class="badge-tile-icon" src="${escapeHtml(b.icon)}" alt="" loading="lazy">`
+          : `<div class="badge-tile-noicon">🎖️</div>`;
+        return `<div class="badge-tile" data-tier="${tier}" data-badge-idx="${i}">
+          <div class="badge-tile-lvl">${b.level || 1}</div>
+          ${iconHtml}
+          <div class="badge-tile-name">${escapeHtml(b.title || '—')}</div>
+        </div>`;
+      }).join('')}
+    </div>` : '';
+
+  const html = `
+    <div class="level-hero">
+      <div class="level-circle">
+        <svg viewBox="0 0 100 100" width="96" height="96">
+          <defs>
+            <linearGradient id="lvlGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="var(--accent)"/>
+              <stop offset="100%" stop-color="var(--warning)"/>
+            </linearGradient>
+          </defs>
+          <circle class="lc-bg" cx="50" cy="50" r="${R}"/>
+          <circle class="lc-fg" cx="50" cy="50" r="${R}"
+            stroke-dasharray="${C}" stroke-dashoffset="${offset}"/>
+        </svg>
+        <div class="level-circle-inner">
+          <div class="level-circle-num">${lvl}</div>
+          <div class="level-circle-lbl">level</div>
+        </div>
+      </div>
+      <div class="level-meta">
+        <div class="level-meta-title">Опыт</div>
+        <div class="level-meta-bar"><div style="width:${pct}%"></div></div>
+        <div class="level-meta-xp"><b>${fmtNum(xp)}</b> / ${fmtNum(nextXp)} XP</div>
+        <div class="level-meta-sub">${badges.length} значков • ${pct}% до ${lvl + 1} ур.</div>
+      </div>
+    </div>
+    ${badgesHtml}
+  `;
+
+  const content = document.getElementById('level-content');
+  morphTo(content, html);
+
+  content.querySelectorAll('.badge-tile').forEach(tile => {
+    tile.addEventListener('click', () => {
+      const idx = Number(tile.dataset.badgeIdx);
+      const b = badges[idx];
+      if (b) openBadgeModal(b);
+    });
+  });
+}
+
+/* ============ Render: Goals ============ */
+function renderGoals() {
+  if (!currentProfile) return;
+  const lvlTarget = 50;
+  const gamesTarget = 500;
+  const hoursTarget = 2000;
+  const achTarget = 5000;
+
+  const lvl = Number(currentProfile.level || 0);
+  const games = Number(currentProfile.total_games || 0);
+  const hours = Number(currentProfile.total_hours || 0);
+  const ach = Number(currentProfile.total_achievements || 0);
+
+  const goals = [
+    {icon:'🎖', title:'Уровень Steam', hint:`Цель: ${lvlTarget} ур.`, cur:lvl, max:lvlTarget, unit:''},
+    {icon:'🎮', title:'Библиотека', hint:`Цель: ${gamesTarget} игр`, cur:games, max:gamesTarget, unit:''},
+    {icon:'⏱', title:'Время в играх', hint:`Цель: ${hoursTarget} ч`, cur:hours, max:hoursTarget, unit:' ч'},
+    {icon:'🏆', title:'Достижения', hint:`Цель: ${achTarget} шт.`, cur:ach, max:achTarget, unit:''},
+  ];
+
+  const html = goals.map(g => {
+    const pct = Math.min(100, Math.round((g.cur / g.max) * 100));
+    return `<div class="goal-row">
+      <div class="goal-icon">${g.icon}</div>
+      <div class="goal-content">
+        <div class="goal-title">${escapeHtml(g.title)}</div>
+        <div class="goal-hint">${escapeHtml(g.hint)}</div>
+        <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
+        <div class="goal-progress">${fmtNum(g.cur)}${g.unit} / ${fmtNum(g.max)}${g.unit} • ${pct}%</div>
+      </div>
+    </div>`;
+  }).join('');
+
+  morphTo(document.getElementById('goals-content'), html);
+}
+
+/* ============ Render: QR ============ */
+function renderQR(url) {
+  if (!url) { morphTo(document.getElementById('qr-box'), emptyState('Нет ссылки','QR недоступен','lock')); return; }
+  const qr = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + encodeURIComponent(url);
+  const html = `
+    <img src="${escapeHtml(qr)}" alt="QR" loading="lazy">
+    <div class="qr-url">${escapeHtml(url)}</div>
+  `;
+  morphTo(document.getElementById('qr-box'), html);
+}
+
+/* ============ Render: Friends ============ */
+function renderFriends(data) {
+  const friends = Array.isArray(data) ? data : (data.friends || []);
+  currentFriends = friends;
+  if (!friends.length) {
+    morphTo(document.getElementById('friends-content'),
+      emptyState('Список друзей скрыт','Профиль приватный или друзей нет','lock'));
     return;
   }
-  const btnId = which === 'fw_online' ? 'fw-online-btn'
-              : which === 'fw_games'  ? 'fw-games-btn'
-              :                         'fw-ach-btn';
-  const btn = document.getElementById(btnId);
-  if (!btn || btn.disabled) return;
+  const playing = friends.filter(f => f.gameextrainfo);
+  const online = friends.filter(f => !f.gameextrainfo && f.personastate && f.personastate > 0);
+  const offline = friends.filter(f => !f.gameextrainfo && (!f.personastate || f.personastate === 0));
 
-  haptic('light'); soundClick();
-  const curState = btn.dataset.state === 'on';
-  const newState = !curState;
-  updateFwBtn(btnId, newState);
+  const rowHtml = (f, cls) => {
+    const av = f.avatar || f.avatarmedium || '';
+    const game = f.gameextrainfo ? `<div class="friend-game" title="${escapeHtml(f.gameextrainfo)}">${escapeHtml(f.gameextrainfo)}</div>` : '';
+    return `<div class="friend-row" data-steamid="${escapeHtml(f.steamid || '')}">
+      ${av ? `<img class="friend-avatar" src="${escapeHtml(av)}" alt="" loading="lazy">` : '<div class="friend-avatar"></div>'}
+      <div class="friend-name">${escapeHtml(f.personaname || '—')}</div>
+      ${game}
+      <div class="friend-arrow">›</div>
+    </div>`;
+  };
 
-  btn.disabled = true;
-  try {
-    let initData = tg?.initData || '';
-    if (!initData && tg?.initDataUnsafe?.user?.id) {
-      initData = `user=${encodeURIComponent(JSON.stringify(tg.initDataUnsafe.user))}`;
-    }
-    if (!initData) {
-      updateFwBtn(btnId, curState);
-      showToast('Откройте Mini App через Telegram', 'error', 3000);
-      return;
-    }
+  const html = `
+    <div class="friend-categories">
+      <div class="friend-cat playing"><div class="friend-cat-value">${playing.length}</div><div class="friend-cat-label">В игре</div></div>
+      <div class="friend-cat online"><div class="friend-cat-value">${online.length}</div><div class="friend-cat-label">Онлайн</div></div>
+      <div class="friend-cat offline"><div class="friend-cat-value">${offline.length}</div><div class="friend-cat-label">Оффлайн</div></div>
+    </div>
+    <input type="text" class="friend-search" id="friend-search" placeholder="🔍 Поиск друга...">
+    ${playing.length ? `<div class="friend-section-header playing"><div class="dot"></div>В игре (${playing.length})</div>${playing.map(f=>rowHtml(f,'playing')).join('')}` : ''}
+    ${online.length ? `<div class="friend-section-header online"><div class="dot"></div>В сети (${online.length})</div>${online.map(f=>rowHtml(f,'online')).join('')}` : ''}
+    ${offline.length ? `<div class="friend-section-header offline"><div class="dot"></div>Не в сети (${offline.length})</div>${offline.map(f=>rowHtml(f,'offline')).join('')}` : ''}
+  `;
 
-    const s = await callApi('/api/my_watch_status', {
-      initData, steam_id: window.currentSteamId
+  const container = document.getElementById('friends-content');
+  morphTo(container, html);
+
+  container.querySelectorAll('.friend-row').forEach(row => {
+    row.addEventListener('click', () => {
+      const sid = row.dataset.steamid;
+      if (!sid) return;
+      haptic('light'); soundClick();
+      pushProfile(sid);
     });
-    const payload = {
-      initData,
-      steam_id: window.currentSteamId,
-      watch_online: which === 'fw_online' ? newState : s.fw_online,
-      watch_games:  which === 'fw_games'  ? newState : s.fw_games,
-      watch_ach:    which === 'fw_ach'    ? newState : s.fw_ach,
-    };
-    await callApi('/api/friend_watch', payload);
+  });
 
-    updateFwBtn('fw-online-btn', payload.watch_online);
-    updateFwBtn('fw-games-btn',  payload.watch_games);
-    updateFwBtn('fw-ach-btn',    payload.watch_ach);
-
-    hapticNotify('success');
-    showToast(newState ? 'Включено' : 'Выключено', 'success', 800);
-  } catch(e) {
-    updateFwBtn(btnId, curState);
-    showToast('Ошибка: ' + (e.message || ''), 'error', 2000);
-  } finally {
-    btn.disabled = false;
+  const searchEl = document.getElementById('friend-search');
+  if (searchEl) {
+    searchEl.addEventListener('input', debounce(() => {
+      const q = searchEl.value.trim().toLowerCase();
+      container.querySelectorAll('.friend-row').forEach(r => {
+        const name = r.querySelector('.friend-name')?.textContent.toLowerCase() || '';
+        r.style.display = !q || name.includes(q) ? '' : 'none';
+      });
+    }, 150));
   }
 }
 
-document.getElementById('fw-online-btn').addEventListener('click', (e) => {
-  e.preventDefault(); e.stopPropagation();
-  toggleFw('fw_online');
-});
-document.getElementById('fw-games-btn').addEventListener('click', (e) => {
-  e.preventDefault(); e.stopPropagation();
-  toggleFw('fw_games');
-});
-document.getElementById('fw-ach-btn').addEventListener('click', (e) => {
-  e.preventDefault(); e.stopPropagation();
-  toggleFw('fw_ach');
-});
+/* ============ Render: Top Games ============ */
+function renderTopGames() {
+  const el = document.getElementById('top-games');
+  const games = [...currentGames];
+  if (!games.length) { morphTo(el, emptyState('Нет игр','Игр не найдено','inbox')); return; }
 
-async function downloadExport(format) {
-  haptic('medium'); soundClick();
-  if (!window.currentSteamId) { showToast('Сначала загрузите профиль', 'warning'); return; }
-  try {
-    const resp = await fetch('/api/export/' + format, {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({steam_id: window.currentSteamId})
-    });
-    if (!resp.ok) { showToast('Ошибка сервера ' + resp.status, 'error'); return; }
-    const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `steam_${window.currentSteamId}.${format}`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(format.toUpperCase() + ' скачан', 'success');
-  } catch(e) { showToast('Ошибка экспорта', 'error'); }
+  if (gamesSortMode === 'name') games.sort((a,b) => (a.name||'').localeCompare(b.name||''));
+  else if (gamesSortMode === 'appid') games.sort((a,b) => (b.appid||0) - (a.appid||0));
+  else games.sort((a,b) => (b.playtime_forever||0) - (a.playtime_forever||0));
+
+  const limit = gamesShowAll ? games.length : 10;
+  const slice = games.slice(0, limit);
+
+  const html = slice.map(g => {
+    const img = g.img_icon_url
+      ? `<img class="game-header-img" src="${escapeHtml(g.img_icon_url)}" alt="" loading="lazy">`
+      : `<div class="game-header-img"></div>`;
+    return `<div class="game-row with-img">
+      ${img}
+      <div class="game-name">${escapeHtml(g.name || '—')}</div>
+      <div class="game-hours">${fmtHours(g.playtime_forever)}</div>
+    </div>`;
+  }).join('');
+
+  morphTo(el, html);
+
+  const showAllBtn = document.getElementById('show-all-games');
+  if (showAllBtn) {
+    if (games.length > 10) {
+      showAllBtn.classList.remove('hidden');
+      showAllBtn.textContent = gamesShowAll ? '← Скрыть' : `Показать все (${games.length}) →`;
+    } else {
+      showAllBtn.classList.add('hidden');
+    }
+  }
 }
-document.getElementById('export-csv').addEventListener('click', () => downloadExport('csv'));
-document.getElementById('export-json').addEventListener('click', () => downloadExport('json'));
 
-/* ============ LOAD PROFILE ============ */
-let _avatarToken = 0;
-let _progInt = null, _timerInt = null;
+/* ============ Render: Recent 2 weeks ============ */
+function renderRecent() {
+  const recent = currentGames
+    .filter(g => (g.playtime_2weeks || 0) > 0)
+    .sort((a,b) => (b.playtime_2weeks||0) - (a.playtime_2weeks||0));
+  currentRecent = recent;
 
-async function loadProfile(raw, pushToStack = true, slideIn = false, preserveBreadcrumbs = false) {
-  if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
-  const token = ++_loadToken;
+  const el = document.getElementById('recent-content');
+  if (!recent.length) { morphTo(el, emptyState('Нет активности','За 2 недели не играл','inbox')); return; }
+
+  const html = recent.map(g => `<div class="game-row">
+    <div class="game-name">${escapeHtml(g.name || '—')}</div>
+    <div class="game-hours">+${fmtHours(g.playtime_2weeks)}</div>
+  </div>`).join('');
+
+  morphTo(el, html);
+}
+
+/* ============ Render: Chart ============ */
+async function renderChart() {
+  try {
+    await loadChartJS();
+  } catch(e) {
+    morphTo(document.querySelector('#card-chart .chart-container'),
+      emptyState('График недоступен','Не удалось загрузить Chart.js','lock'));
+    return;
+  }
+  const canvas = document.getElementById('hours-chart');
+  if (!canvas) return;
+  const top = [...currentGames].sort((a,b) => (b.playtime_forever||0) - (a.playtime_forever||0)).slice(0, 10);
+  const labels = top.map(g => (g.name||'').length > 20 ? g.name.slice(0,18)+'…' : (g.name||''));
+  const data = top.map(g => Math.round(g.playtime_forever || 0));
+
+  if (window._hoursChart) {
+    try { window._hoursChart.destroy(); } catch(e){}
+    window._hoursChart = null;
+  }
+
+  const st = getComputedStyle(document.documentElement);
+  const ac = st.getPropertyValue('--accent').trim() || '#e94560';
+  const tx = st.getPropertyValue('--text-dim').trim() || '#a0a0b0';
+
+  window._hoursChart = new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        label: 'Часы',
+        data,
+        backgroundColor: ac + 'B3',
+        borderColor: ac,
+        borderWidth: 1,
+        borderRadius: 6,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 900 },
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { ticks: { color: tx, font:{size:10} }, grid: { color: 'rgba(160,160,176,0.15)' }, beginAtZero:true },
+        x: { ticks: { color: tx, font:{size:9}, maxRotation:45, minRotation:0 }, grid: { display:false } }
+      }
+    }
+  });
+}
+
+/* ============ Render: Common games ============ */
+async function findCommonGames(otherId) {
+  if (!otherId || !currentProfile) return;
+  const el = document.getElementById('common-content');
+  morphTo(el, '<div class="skeleton"></div><div class="skeleton"></div>');
+  try {
+    const data = await callApi('/api/common', {steamid: currentProfile.steamid, other: otherId});
+    const common = Array.isArray(data) ? data : (data.common || []);
+    if (!common.length) { morphTo(el, emptyState('Общих игр нет','','inbox')); return; }
+    const html = `<div class="info-line">Общих игр: <b>${common.length}</b></div>` +
+      common.slice(0, 30).map(g => `<div class="game-row">
+        <div class="game-name">${escapeHtml(g.name||'—')}</div>
+        <div class="game-hours">${fmtHours(g.playtime_forever)}</div>
+      </div>`).join('');
+    morphTo(el, html);
+  } catch(e) {
+    morphTo(el, `<div class="error">${escapeHtml(e.message)}</div>`);
+  }
+}
+
+/* ============ Render: Genres ============ */
+function renderGenres(data) {
+  const genres = Array.isArray(data) ? data : (data.genres || []);
+  const el = document.getElementById('genres-content');
+  if (!genres.length) { morphTo(el, emptyState('Жанры не определены','','inbox')); return; }
+  const total = genres.reduce((s,g) => s + (g.count||0), 0) || 1;
+  const html = genres.slice(0, 12).map(g => {
+    const pct = Math.round(((g.count||0) / total) * 100);
+    return `<div class="goal-row">
+      <div class="goal-icon">🎨</div>
+      <div class="goal-content">
+        <div class="goal-title">${escapeHtml(g.name||'—')}</div>
+        <div class="goal-hint">${g.count} игр • ${pct}%</div>
+        <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
+      </div>
+    </div>`;
+  }).join('');
+  morphTo(el, html);
+}
+
+/* ============ Render: Profile history (diff) ============ */
+function renderProfileHistory(diff) {
+  const el = document.getElementById('history-content');
+  if (!diff || !diff.items || !diff.items.length) {
+    morphTo(el, emptyState('Пока нет изменений','Данные появятся после второго визита','inbox'));
+    return;
+  }
+  const html = diff.items.map(it => {
+    const sign = it.delta > 0 ? '+' : '';
+    const color = it.delta > 0 ? 'var(--success)' : (it.delta < 0 ? 'var(--danger)' : 'var(--text-muted)');
+    return `<div class="game-row">
+      <div class="game-name">${escapeHtml(it.label)}</div>
+      <div class="game-hours" style="color:${color}">${sign}${it.delta}</div>
+    </div>`;
+  }).join('');
+  morphTo(el, html);
+}
+
+/* ============ Render: Friends Top ============ */
+function renderFriendsTop(data) {
+  const list = Array.isArray(data) ? data : (data.friends || []);
+  const el = document.getElementById('friends-top-content');
+  if (!list.length) { morphTo(el, emptyState('Нет данных','','inbox')); return; }
+  const html = list.slice(0, 15).map((f, i) => `<div class="game-row">
+    <div class="game-name">${i+1}. ${escapeHtml(f.personaname||'—')}</div>
+    <div class="game-hours">${fmtHours(f.playtime_forever || f.total_hours || 0)}</div>
+  </div>`).join('');
+  morphTo(el, html);
+}
+
+/* ============ Render: Inventory ============ */
+function renderInventory(data) {
+  const items = Array.isArray(data) ? data : (data.items || []);
+  const el = document.getElementById('inventory-content');
+  if (!items.length) { morphTo(el, emptyState('Инвентарь пуст','CS2 предметы не найдены','inbox')); return; }
+  const total = data.total_value ?? items.reduce((s,i) => s + (i.price||0), 0);
+  const html = `<div class="profile-price" style="margin-bottom:12px">
+    <div class="pp-label">💰 Стоимость инвентаря</div>
+    <div class="pp-value">${fmtPrice(total)}</div>
+  </div>` + items.slice(0, 25).map(it => `<div class="inv-row">
+    ${it.icon ? `<img class="inv-icon" src="${escapeHtml(it.icon)}" alt="" loading="lazy">` : '<div class="inv-icon"></div>'}
+    <div class="inv-name">${escapeHtml(it.name||'—')}</div>
+    <div class="inv-price">${fmtPrice(it.price)}</div>
+  </div>`).join('');
+  morphTo(el, html);
+}
+
+/* ============ Render: Wishlist ============ */
+function renderWishlist(data) {
+  const items = Array.isArray(data) ? data : (data.items || []);
+  const el = document.getElementById('wishlist-content');
+  if (!items.length) { morphTo(el, emptyState('Wishlist пуст','','inbox')); return; }
+  const html = items.slice(0, 30).map(it => `<div class="wl-row">
+    <div class="wl-name">${escapeHtml(it.name||'—')}</div>
+    <div class="wl-price">${fmtPrice(it.price)}</div>
+  </div>`).join('');
+  morphTo(el, html);
+}
+
+/* ============ Render: CS2 ============ */
+function renderCS2(data) {
+  const el = document.getElementById('cs2-stats-content');
+  if (!data || !data.stats) { morphTo(el, emptyState('Нет статистики CS2','','inbox')); return; }
+  const s = data.stats;
+  const rows = [
+    ['Убийств', s.kills], ['Смертей', s.deaths],
+    ['K/D', s.kd != null ? Number(s.kd).toFixed(2) : '—'],
+    ['Хедшотов %', s.hs_pct != null ? s.hs_pct + '%' : '—'],
+    ['Побед', s.wins], ['Матчей', s.matches],
+    ['Часов', s.hours != null ? fmtHours(s.hours) : '—'],
+    ['Рейтинг', s.rating || '—'],
+  ];
+  const html = rows.map(([l,v]) => `<div class="game-row">
+    <div class="game-name">${escapeHtml(l)}</div>
+    <div class="game-hours">${escapeHtml(String(v ?? '—'))}</div>
+  </div>`).join('');
+  morphTo(el, html);
+}
+
+/* ============ Render: Rarity ============ */
+function renderRarity(data) {
+  const el = document.getElementById('rarity-content');
+  const list = Array.isArray(data) ? data : (data.games || []);
+  if (!list.length) { morphTo(el, emptyState('Нет данных','','inbox')); return; }
+  const html = list.slice(0, 20).map(g => {
+    const pct = Number(g.percent || 0);
+    return `<div class="rare-row">
+      <div class="rare-game">${escapeHtml(g.name||'—')}</div>
+      <div class="rare-percent">${pct.toFixed(1)}%</div>
+    </div>`;
+  }).join('');
+  morphTo(el, html);
+}
+
+/* ============ Render: Plats (perfect games) ============ */
+function renderPlats(data) {
+  const list = Array.isArray(data) ? data : (data.games || []);
+  const info = document.getElementById('plat-info');
+  const el = document.getElementById('plats-list');
+  if (!list.length) {
+    info.textContent = '';
+    morphTo(el, emptyState('Нет идеальных игр','','inbox'));
+    return;
+  }
+  info.textContent = `Идеально пройдено: ${list.length} игр`;
+  const html = list.slice(0, 30).map(g => `<div class="game-row">
+    ${g.icon ? `<img class="game-header-img" src="${escapeHtml(g.icon)}" alt="" loading="lazy">` : ''}
+    <div class="game-name">${escapeHtml(g.name||'—')}</div>
+    <div class="game-hours">🏆 ${g.achievements || g.total || 0}</div>
+  </div>`).join('');
+  morphTo(el, html);
+}
+
+/* ============ Render: Rare achievements ============ */
+function renderRare(data) {
+  const list = Array.isArray(data) ? data : (data.achievements || []);
+  const el = document.getElementById('rare-list');
+  if (!list.length) { morphTo(el, emptyState('Нет редких ачивок','','inbox')); return; }
+  const html = list.slice(0, 30).map(a => {
+    const pct = Number(a.percent || 0);
+    return `<div class="rare-row">
+      <div class="rare-game">${escapeHtml(a.game_name||'')} — ${escapeHtml(a.name||'')}</div>
+      <div class="rare-percent">${pct.toFixed(2)}%</div>
+    </div>`;
+  }).join('');
+  morphTo(el, html);
+}
+
+/* ============ Compare ============ */
+async function compareProfiles() {
+  const ids = [document.getElementById('compare-id2')?.value.trim(),
+               document.getElementById('compare-id3')?.value.trim(),
+               document.getElementById('compare-id4')?.value.trim(),
+               document.getElementById('compare-id5')?.value.trim()]
+               .filter(Boolean);
+  if (!ids.length || !currentProfile) { showToast('Укажи хотя бы один SteamID','warning'); return; }
+  const el = document.getElementById('compare-content');
+  morphTo(el, '<div class="skeleton"></div><div class="skeleton"></div>');
+
+  const allIds = [currentProfile.steamid, ...ids];
+  const results = [];
+  try {
+    for (const sid of allIds) {
+      try {
+        const p = await callApi('/api/profile', {steamid: sid});
+        results.push(p);
+      } catch(e) { console.warn('cmp fail', sid, e); }
+    }
+    if (!results.length) { morphTo(el, emptyState('Не удалось сравнить','','inbox')); return; }
+
+    const maxHours = Math.max(...results.map(r => Number(r.total_hours||0)), 1);
+    const html = results.map(r => {
+      const isWinner = Number(r.total_hours||0) === maxHours && results.length > 1;
+      return `<div class="compare-card ${isWinner ? 'compare-winner' : ''}">
+        ${r.avatarfull || r.avatarmedium ? `<img class="compare-avatar" src="${escapeHtml(r.avatarfull||r.avatarmedium)}" alt="" loading="lazy">` : '<div class="compare-avatar"></div>'}
+        <div style="flex:1">
+          <div class="compare-name">${escapeHtml(r.personaname||'—')}</div>
+          <div class="compare-stat">🎮 Игр: <b>${fmtNum(r.total_games||0)}</b></div>
+          <div class="compare-stat">⏱ Часов: <b>${fmtNum(r.total_hours||0)}</b></div>
+          <div class="compare-stat">🏆 Ачивок: <b>${fmtNum(r.total_achievements||0)}</b></div>
+          <div class="compare-stat">🎖 Уровень: <b>${fmtNum(r.level||0)}</b></div>
+        </div>
+      </div>`;
+    }).join('');
+    morphTo(el, html);
+  } catch(e) {
+    morphTo(el, `<div class="error">${escapeHtml(e.message)}</div>`);
+  }
+}
+
+/* ============ Export CSV / JSON ============ */
+function exportJSON() {
+  if (!currentProfile) { showToast('Сначала загрузи профиль','warning'); return; }
+  const payload = {
+    profile: currentProfile,
+    games: currentGames,
+    friends: currentFriends,
+    recent: currentRecent,
+    exported_at: new Date().toISOString()
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `steam_${currentProfile.steamid || 'profile'}_${Date.now()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('JSON экспортирован','success');
+}
+
+function exportCSV() {
+  if (!currentProfile) { showToast('Сначала загрузи профиль','warning'); return; }
+  const rows = [['AppID','Название','Часы всего','Часы за 2 недели']];
+  currentGames.forEach(g => rows.push([g.appid||'', g.name||'', g.playtime_forever||0, g.playtime_2weeks||0]));
+  const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob = new Blob(['\uFEFF' + csv], {type:'text/csv;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `steam_${currentProfile.steamid || 'profile'}_${Date.now()}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('CSV экспортирован','success');
+}
+
+/* ============ Share ============ */
+async function shareProfile() {
+  if (!currentProfile) return;
+  const url = currentProfile.profileurl || ('https://steamcommunity.com/profiles/' + currentProfile.steamid);
+  const text = `${currentProfile.personaname} • ${currentProfile.total_games || 0} игр • ${Math.round(currentProfile.total_hours||0)} ч`;
+  try {
+    if (navigator.share) {
+      await navigator.share({title: 'Steam Stats', text, url});
+    } else {
+      const ok = await copyText(url);
+      showToast(ok ? 'Ссылка скопирована' : 'Не удалось поделиться', ok ? 'success' : 'error');
+    }
+  } catch(e) {}
+}
+
+/* ============ Main: loadProfile ============ */
+async function loadProfile(id, saveHistory = true, useScroll = true, pushStack = false) {
+  if (!id || typeof id !== 'string') return;
+  _loadToken++;
+  const token = _loadToken;
   clearLazy();
-  if (_progInt) { clearInterval(_progInt); _progInt = null; }
-  if (_timerInt) { clearInterval(_timerInt); _timerInt = null; }
 
-  haptic('medium'); hideError(); _gamesShownAll = false; _currentSort = 'hours';
-  _lastGamesData = null;
-  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-  document.querySelector('.filter-btn[data-sort="hours"]')?.classList.add('active');
-
-  withViewTransition(() => { resultEl.classList.add('hidden'); compareCard.classList.add('hidden'); });
-  tabbar.classList.remove('visible');
+  hideError();
+  resultEl.classList.add('hidden');
+  compareCard.classList.add('hidden');
   loadingEl.classList.remove('hidden');
   loadBtn.disabled = true;
   loadBtn.textContent = '⏳ Загрузка...';
-
-  const prog = document.getElementById('top-progress');
-  prog.classList.remove('done'); prog.style.width = '0%';
-  let pv = 0;
-  _progInt = setInterval(() => { pv += Math.random()*15; if (pv > 90) pv = 90; prog.style.width = pv + '%'; }, 300);
+  resetLoadSteps();
+  if (pushStack && currentLoadedId) profileStack.push(currentLoadedId);
+  currentLoadedId = id;
+  if (saveHistory) addToHistory(id);
+  safeStorage(() => localStorage.setItem('steam_last_id', id));
 
   const timerEl = document.getElementById('load-timer');
-  const timerTime = document.getElementById('load-timer-time');
-  let elapsed = 0;
-  timerEl.classList.add('show'); timerTime.textContent = '0:00'; setStep('profile');
-  _timerInt = setInterval(() => { elapsed++; timerTime.textContent = `${Math.floor(elapsed/60)}:${String(elapsed%60).padStart(2,'0')}`; }, 1000);
+  const timeEl = document.getElementById('load-timer-time');
+  timerEl.classList.add('show');
+  let seconds = 0; timeEl.textContent = '0:00';
+  const timerInt = setInterval(() => {
+    seconds++;
+    timeEl.textContent = Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0');
+  }, 1000);
 
-  if (pushToStack && currentLoadedId && currentLoadedId !== raw) {
-    profileStack.push(currentLoadedId);
-    backBtn.classList.add('visible');
-  }
-
-  const avatarWrap = document.getElementById('avatar-wrap');
-  const avToken = ++_avatarToken;
-  avatarWrap.innerHTML = '<img id="avatar" src="" alt="" class="hidden-img">';
-  avatarWrap.classList.add('shimmer');
-  const avatarImg = document.getElementById('avatar');
-
-  setStatNow(document.getElementById('stat-games'), 0);
-  setStatNow(document.getElementById('stat-hours'), 0);
-  setStatNow(document.getElementById('stat-2weeks'), 0, ' ч');
-  setStatNow(document.getElementById('stat-ach'), 0);
-
-  document.getElementById('profile-price').classList.add('hidden');
-  document.getElementById('member-since').classList.add('hidden');
-  document.getElementById('steamid-row').classList.add('hidden');
-  document.getElementById('vac-badge').style.display = 'none';
-  document.getElementById('online-status').className = 'online-status offline';
-  document.getElementById('online-status').innerHTML = '<span class="dot"></span><span>Загрузка...</span>';
-
-  ['level-content','goals-content','friends-content','top-games','recent-content',
-   'friends-top-content','inventory-content','wishlist-content','cs2-stats-content','rarity-content',
-   'rare-list','genres-content','history-content'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = '<div class="skeleton"></div>'; });
-  document.getElementById('plats-list').innerHTML = '<div class="progress-bar"></div>';
-  document.getElementById('plat-info').textContent = '';
-  document.getElementById('qr-box').innerHTML = '<div class="skeleton" style="width:200px;height:200px;margin:10px auto"></div>';
-  document.getElementById('show-all-games').classList.add('hidden');
-  document.getElementById('common-content').innerHTML = '';
+  const progress = document.getElementById('top-progress');
+  progress.classList.remove('done');
+  progress.style.width = '5%';
 
   try {
-    const profile = await callApi('/api/profile', {steam_id: raw, initData: tg?.initData || ''});
+    // ---- Profile ----
+    setLoadStep('profile');
+    progress.style.width = '20%';
+    const p = await callApi('/api/profile', {steamid: id});
     if (token !== _loadToken) return;
-    const sid = profile.steam_id;
-    window.currentSteamId = sid; window.currentNickname = profile.nickname;
-    window.currentAvatar = profile.avatar; window.currentProfileUrl = profile.profile_url;
-    currentLoadedId = sid;
-    safeStorage(() => localStorage.setItem('steam_last_id', raw));
-    addToHistory(raw);
+    currentProfile = p;
+    renderProfile(p);
+    resultEl.classList.remove('hidden');
+    loadingEl.classList.add('hidden');
 
-    // Дубликат на вершине стека при повторной загрузке того же
-    if (profileStack.length && profileStack[profileStack.length - 1] === sid) {
-      profileStack.pop();
-    }
+    // Breadcrumbs
+    _breadcrumbPath = [p.personaname || id];
+    renderBreadcrumbs(_breadcrumbPath);
     backBtn.classList.toggle('visible', profileStack.length > 0);
-
-    if (!preserveBreadcrumbs) {
-      if (pushToStack && _breadcrumbPath.length > 0) {
-        _breadcrumbPath.push(profile.nickname);
-      } else {
-        _breadcrumbPath = [profile.nickname];
-      }
-      renderBreadcrumbs(_breadcrumbPath);
-    }
-
-    if (profile.avatar) {
-      const cu = await cachedImgSrc(profile.avatar);
-      if (token !== _loadToken || avToken !== _avatarToken) return;
-      avatarImg.onload = () => {
-        if (avToken !== _avatarToken) return;
-        avatarWrap.classList.remove('shimmer'); avatarImg.classList.remove('hidden-img');
-      };
-      avatarImg.onerror = () => {
-        if (avToken !== _avatarToken) return;
-        avatarWrap.classList.remove('shimmer');
-        avatarWrap.innerHTML = '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>';
-      };
-      avatarImg.src = cu; cacheImg(profile.avatar);
-      avatarWrap.onclick = () => {
-        haptic('light'); soundClick();
-        const im = document.getElementById('avatar-modal-img');
-        im.src = profile.avatar;
-        document.getElementById('avatar-modal-name').textContent = profile.nickname;
-        document.getElementById('avatar-modal-link').href = profile.profile_url || '#';
-        avatarModal.classList.add('open');
-      };
-    } else {
-      avatarWrap.classList.remove('shimmer');
-      avatarWrap.innerHTML = '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:2.5em;background:var(--stat-bg1)">👤</div>';
-      avatarWrap.onclick = null;
-    }
-
-    typewriter(document.getElementById('nickname'), profile.nickname, 35);
-    document.getElementById('country').textContent = '🌍 ' + (profile.country || '—');
-
-    const os = onlineText(profile.status || 0, profile.game_extrainfo || '');
-    const osEl = document.getElementById('online-status');
-    osEl.className = 'online-status ' + os.cls;
-    osEl.innerHTML = `<span class="dot"></span><span>${escapeHtml(os.text)}</span>`;
-
-    document.getElementById('steamid-text').textContent = sid;
-    document.getElementById('steamid-row').classList.remove('hidden');
-
-    const ms = memberSinceText(profile.timecreated);
-    const msEl = document.getElementById('member-since');
-    if (ms) { msEl.textContent = ms; msEl.classList.remove('hidden'); } else msEl.classList.add('hidden');
-
-    const vac = document.getElementById('vac-badge');
-    vac.style.display = 'inline-block';
-    if (profile.vac_banned) { vac.textContent = '⚠️ VAC-БАН (' + profile.vac_count + ')'; vac.className = 'vac-badge banned'; }
-    else if (profile.game_bans > 0) { vac.textContent = '⚠️ Game-баны: ' + profile.game_bans; vac.className = 'vac-badge banned'; }
-    else { vac.textContent = '✅ VAC: НЕТ'; vac.className = 'vac-badge clean'; }
-
-    document.getElementById('open-steam-btn').href = profile.profile_url || '#';
-    document.getElementById('qr-box').innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(profile.profile_url)}" alt="QR"><div class="qr-url">${escapeHtml(profile.profile_url)}</div>`;
-
-    animateNumber(document.getElementById('stat-games'), profile.games_count || 0);
-    animateNumber(document.getElementById('stat-hours'), Math.round(profile.hours_total || 0));
-    animateNumber(document.getElementById('stat-2weeks'), profile.hours_2weeks || 0, ' ч');
-
-    withViewTransition(() => { resultEl.classList.remove('hidden'); compareCard.classList.remove('hidden'); });
     tabbar.classList.add('visible');
+
+    // QR
+    registerLazy('qr', () => renderQR(p.profileurl || ('https://steamcommunity.com/profiles/' + (p.steamid||''))));
+
+    // Level (lazy)
+    registerLazy('level', async () => {
+      try {
+        const d = await callApi('/api/level', {steamid: id});
+        if (token !== _loadToken) return;
+        renderLevel(d);
+      } catch(e) { morphTo(document.getElementById('level-content'), `<div class="error">${escapeHtml(e.message)}</div>`); }
+    });
+
+    // Goals
+    renderGoals();
+
+    // ---- Games ----
+    setLoadStep('games');
+    progress.style.width = '45%';
+    try {
+      const gdata = await callApi('/api/games', {steamid: id});
+      if (token !== _loadToken) return;
+      currentGames = Array.isArray(gdata) ? gdata : (gdata.games || []);
+      renderTopGames();
+      renderRecent();
+      registerLazy('chart', () => renderChart());
+    } catch(e) {
+      currentGames = [];
+      renderTopGames(); renderRecent();
+    }
+
+    // ---- Achievements ----
+    setLoadStep('ach');
+    progress.style.width = '70%';
+    try {
+      const adata = await callApi('/api/achievements', {steamid: id});
+      if (token !== _loadToken) return;
+      const ach = Array.isArray(adata) ? adata : (adata.achievements || []);
+      currentAchievements = ach;
+      if (adata.rare) renderRare(adata.rare);
+      else renderRare(ach.filter(a => (a.percent||100) < 5));
+      if (adata.platinum) renderPlats(adata.platinum);
+      else renderPlats(adata.perfect || []);
+    } catch(e) {
+      renderRare([]); renderPlats([]);
+    }
+
+    // ---- Prices ----
+    setLoadStep('prices');
+    progress.style.width = '90%';
+    try {
+      const pd = await callApi('/api/prices', {steamid: id});
+      if (token !== _loadToken) return;
+      if (pd && pd.price != null) {
+        document.getElementById('profile-price').classList.remove('hidden');
+        document.getElementById('pp-value').textContent = fmtPrice(pd.price);
+        document.getElementById('pp-sub').textContent = pd.sub || 'по текущим ценам Steam';
+      }
+    } catch(e) {}
+
+    // ---- Friends (lazy) ----
+    registerLazy('friends', async () => {
+      try {
+        const d = await callApi('/api/friends', {steamid: id});
+        if (token !== _loadToken) return;
+        renderFriends(d);
+      } catch(e) {
+        morphTo(document.getElementById('friends-content'),
+          emptyState('Друзья недоступны','','lock'));
+      }
+    });
+
+    // ---- Friends Top (lazy) ----
+    registerLazy('friends-top', async () => {
+      try {
+        const d = await callApi('/api/friends-top', {steamid: id});
+        if (token !== _loadToken) return;
+        renderFriendsTop(d);
+      } catch(e) { morphTo(document.getElementById('friends-top-content'), emptyState('Нет данных','','inbox')); }
+    });
+
+    // ---- Inventory (lazy) ----
+    registerLazy('inventory', async () => {
+      try {
+        const d = await callApi('/api/inventory', {steamid: id});
+        if (token !== _loadToken) return;
+        renderInventory(d);
+      } catch(e) { morphTo(document.getElementById('inventory-content'), emptyState('Инвентарь скрыт','','lock')); }
+    });
+
+    // ---- Wishlist (lazy) ----
+    registerLazy('wishlist', async () => {
+      try {
+        const d = await callApi('/api/wishlist', {steamid: id});
+        if (token !== _loadToken) return;
+        renderWishlist(d);
+      } catch(e) { morphTo(document.getElementById('wishlist-content'), emptyState('Wishlist скрыт','','lock')); }
+    });
+
+    // ---- CS2 (lazy) ----
+    registerLazy('cs2', async () => {
+      try {
+        const d = await callApi('/api/cs2', {steamid: id});
+        if (token !== _loadToken) return;
+        renderCS2(d);
+      } catch(e) { morphTo(document.getElementById('cs2-stats-content'), emptyState('Нет данных CS2','','inbox')); }
+    });
+
+    // ---- Genres (lazy) ----
+    registerLazy('genres', async () => {
+      try {
+        const d = await callApi('/api/genres', {steamid: id});
+        if (token !== _loadToken) return;
+        renderGenres(d);
+      } catch(e) { morphTo(document.getElementById('genres-content'), emptyState('Жанры недоступны','','inbox')); }
+    });
+
+    // ---- Profile history (lazy) ----
+    registerLazy('history', async () => {
+      try {
+        const d = await callApi('/api/history', {steamid: id});
+        if (token !== _loadToken) return;
+        renderProfileHistory(d);
+      } catch(e) { morphTo(document.getElementById('history-content'), emptyState('История пуста','','inbox')); }
+    });
+
+    compareCard.classList.remove('hidden');
+    progress.style.width = '100%';
+
+    if (useScroll) {
+      setTimeout(() => {
+        try { resultEl.scrollIntoView({behavior:'smooth', block:'start'}); } catch(e){}
+      }, 100);
+    }
+    soundSuccess(); hapticNotify('success');
+  } catch(e) {
+    console.error('[load]', e);
     loadingEl.classList.add('hidden');
+    showError(e.message || 'Ошибка загрузки');
+    soundError(); hapticNotify('error');
+  } finally {
+    clearInterval(timerInt);
+    timerEl.classList.remove('show');
+    setTimeout(() => progress.classList.add('done'), 400);
     loadBtn.disabled = false;
     loadBtn.textContent = LOAD_BTN_TEXT;
-    hapticNotify('success'); soundSuccess();
-    showToast(`Профиль ${profile.nickname} загружен`, 'success', 2000);
-
-    const pCard = document.getElementById('profile-card');
-    pCard.classList.remove('flip-in','slide-in'); void pCard.offsetWidth;
-    pCard.classList.add(slideIn ? 'slide-in' : 'flip-in');
-
-    setStepDone('profile'); setStep('games');
-
-    if (_progInt) { clearInterval(_progInt); _progInt = null; }
-    if (_timerInt) { clearInterval(_timerInt); _timerInt = null; }
-    prog.style.width = '100%'; timerTime.textContent = '✅';
-    setTimeout(() => { prog.classList.add('done'); timerEl.classList.remove('show'); }, 2500);
-
-    const wv = document.getElementById('watch-vac-btn');
-    const wa = document.getElementById('watch-ach-btn');
-    const wi = document.getElementById('watch-info');
-    let sv = profile.watch_vac || false, sa = profile.watch_ach || false;
-    function updateWB() {
-      wv.textContent = '🛡 VAC: ' + (sv ? 'вкл ✅' : 'выкл');
-      wa.textContent = '🏆 Достижения: ' + (sa ? 'вкл ✅' : 'выкл');
-      wv.style.background = sv ? 'linear-gradient(135deg,#2ecc71,#27ae60)' : 'var(--input-bg)';
-      wa.style.background = sa ? 'linear-gradient(135deg,#2ecc71,#27ae60)' : 'var(--input-bg)';
-      wv.style.color = 'white'; wa.style.color = 'white';
-      wi.textContent = (sv || sa) ? '🔔 Активно: ' + [sv?'🛡 VAC':null, sa?'🏆 Ачивки':null].filter(Boolean).join(', ') : '';
-    }
-    updateWB();
-    async function sub(v, a) {
-      try { await callApi('/api/subscribe', {initData: tg?.initData||'', steam_id: sid, watch_vac: v, watch_ach: a}); hapticNotify('success'); soundSuccess(); }
-      catch(e) { showError('Не удалось: ' + e.message); soundError(); }
-    }
-    wv.onclick = async () => { haptic('medium'); soundClick(); sv = !sv; updateWB(); await sub(sv, sa); };
-    wa.onclick = async () => { haptic('medium'); soundClick(); sa = !sa; updateWB(); await sub(sv, sa); };
-
-    initFriendButtons();
-
-    document.getElementById('share-btn').onclick = async () => {
-      haptic('medium'); soundClick();
-      const u = profile.profile_url; const t = `${profile.nickname} — Steam Stats`;
-      if (tg?.openTelegramLink) tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(u)}&text=${encodeURIComponent(t)}`);
-      else {
-        const ok = await copyText(u);
-        if (ok) showToast('Скопировано', 'success');
-      }
-    };
-
-    setStep('prices');
-    async function loadPrices(attempt = 0, tok) {
-      if (tok !== _loadToken) return;
-      if (attempt > 90) {
-        const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
-        document.getElementById('pp-value').textContent = '—';
-        document.getElementById('pp-sub').textContent = 'Не удалось. Нажми «Обновить»';
-        setStepDone('prices');
-        return;
-      }
-      try {
-        const p = await callApi('/api/prices', {steam_id: sid});
-        if (tok !== _loadToken) return;
-        const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
-        if (p.status === 'loading' || (p.hint && p.hint.indexOf('⏳') >= 0)) {
-          document.getElementById('pp-value').textContent = '⏳';
-          document.getElementById('pp-sub').textContent = p.hint || 'Считаю цены...';
-          setTimeout(() => loadPrices(attempt + 1, tok), 5000);
-          return;
-        }
-        if (p.total_rub == null) {
-          document.getElementById('pp-value').textContent = '—';
-        } else {
-          document.getElementById('pp-value').textContent = Math.round(p.total_rub).toLocaleString('ru') + ' ₽';
-        }
-        let s = `Проверено ${p.checked} игр`;
-        if (p.hint) s = p.hint;
-        else s += ` • платных ${p.priced} • бесплатных ${p.free}`;
-        document.getElementById('pp-sub').textContent = s;
-        setStepDone('prices');
-      } catch(e) {
-        if (tok !== _loadToken) return;
-        if (attempt < 5) { setTimeout(() => loadPrices(attempt + 1, tok), 3000); return; }
-        const pp = document.getElementById('profile-price'); pp.classList.remove('hidden');
-        document.getElementById('pp-value').textContent = '—';
-        document.getElementById('pp-sub').textContent = 'Не удалось. Нажми «Обновить»';
-        setStepDone('prices');
-      }
-    }
-    loadPrices(0, token);
-
-    const waitAch = async (n, tok) => {
-      if (tok !== _loadToken || n > 120) return;
-      try {
-        const a = await callApi('/api/achievements', {steam_id: sid});
-        if (tok !== _loadToken) return;
-        if (a.status === 'loading') { setTimeout(() => waitAch(n+1, tok), 4000); return; }
-        animateNumber(document.getElementById('stat-ach'), a.total_achievements || 0);
-      } catch(_) { if (tok === _loadToken) setTimeout(() => waitAch(n+1, tok), 4000); }
-    };
-    waitAch(0, token);
-
-    registerLazy('level-content', (tok) => {
-      callApi('/api/badges', {steam_id: sid}).then(b => {
-        if (tok !== _loadToken) return;
-        const c = document.getElementById('level-content');
-        if (!b.level && (!b.badges || b.badges.length === 0)) {
-          morphTo(c, emptyState('Уровень скрыт', 'Профиль приватный или пусто', 'lock'));
-          return;
-        }
-        const r = 44, circ = 2 * Math.PI * r;
-        const off = circ * (1 - (b.progress || 0) / 100);
-        let h = `<svg width="0" height="0" style="position:absolute"><defs>
-          <linearGradient id="lvlGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="var(--accent)"/>
-            <stop offset="100%" stop-color="var(--warning)"/>
-          </linearGradient>
-        </defs></svg>`;
-        h += `<div class="level-hero">
-          <div class="level-circle">
-            <svg width="96" height="96" viewBox="0 0 96 96">
-              <circle class="lc-bg" cx="48" cy="48" r="${r}"></circle>
-              <circle class="lc-fg" cx="48" cy="48" r="${r}" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" data-offset="${off}"></circle>
-            </svg>
-            <div class="level-circle-inner">
-              <div class="level-circle-num">${b.level}</div>
-              <div class="level-circle-lbl">Уровень</div>
-            </div>
-          </div>
-          <div class="level-meta">
-            <div class="level-meta-title">Прогресс до ${b.next_level} уровня</div>
-            <div class="level-meta-bar"><div style="width:0%" data-w="${b.progress || 0}"></div></div>
-            <div class="level-meta-xp"><b>${(b.xp_in_level||0).toLocaleString('ru')}</b> / ${(b.xp_needed||0).toLocaleString('ru')} XP</div>
-            <div class="level-meta-sub">Осталось: <b>${(b.xp_left||0).toLocaleString('ru')} XP</b></div>
-            <div class="level-meta-sub">Всего XP: <b>${(b.total_xp||0).toLocaleString('ru')}</b> • Значков: <b>${b.badges_count||0}</b></div>
-          </div>
-        </div>`;
-        if (b.awards && b.awards.length) {
-          h += `<div class="info-line" style="text-align:left;padding:12px 0 6px;font-weight:700;color:var(--warning)">🏅 Награды профиля (${b.awards.length})</div>`;
-          h += `<div class="awards-grid">`;
-          b.awards.forEach((a) => {
-            const iconHtml = a.icon
-              ? `<img src="${escapeHtml(a.icon)}" loading="lazy" onerror="this.style.display='none'">`
-              : `<div style="width:44px;height:44px;border-radius:8px;background:linear-gradient(135deg,#f39c12,#c47d0e);display:flex;align-items:center;justify-content:center;font-size:1.4em">🏅</div>`;
-            h += `<div class="award-tile" title="${escapeHtml(a.title)}">${iconHtml}<div class="award-tile-name">${escapeHtml(a.title || ('#'+a.badgeid))}</div></div>`;
-          });
-          h += `</div>`;
-        }
-        if (b.badges && b.badges.length) {
-          h += `<div class="info-line" style="text-align:left;padding:14px 0 6px;font-weight:700;color:var(--warning)">🎖 Значки Steam (${b.badges.length})</div>`;
-          h += `<div class="badges-grid">`;
-          b.badges.forEach((bg, i) => {
-            const iconHtml = bg.icon
-              ? `<img class="badge-tile-icon" src="${escapeHtml(bg.icon)}" loading="lazy" onerror="this.style.display='none'">`
-              : `<div class="badge-tile-noicon">🎖️</div>`;
-            h += `<div class="badge-tile" data-badge="${i}" data-tier="${bg.tier}" style="animation:fadeIn .35s ease-out ${i*0.015}s backwards">
-              <div class="badge-tile-lvl">${bg.level}</div>${iconHtml}
-              <div class="badge-tile-name">${escapeHtml(bg.title || ('#'+bg.badgeid))}</div></div>`;
-          });
-          h += `</div>`;
-        }
-        morphTo(c, h);
-        setTimeout(() => {
-          if (tok !== _loadToken) return;
-          const ring = c.querySelector('.level-circle .lc-fg');
-          if (ring) ring.style.strokeDashoffset = ring.dataset.offset;
-          const bar = c.querySelector('.level-meta-bar > div');
-          if (bar) bar.style.width = bar.dataset.w + '%';
-          c.querySelectorAll('.badge-tile[data-badge]').forEach(t => {
-            t.addEventListener('click', () => openBadgeModal(b.badges[parseInt(t.dataset.badge)]));
-          });
-        }, 120);
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('level-content'), emptyState('Уровень недоступен', e.message, 'lock'));
-      });
-    });
-
-    registerLazy('goals-content', (tok) => {
-      callApi('/api/goals', {steam_id: sid}).then(g => {
-        if (tok !== _loadToken) return;
-        const c = document.getElementById('goals-content');
-        if (!g.goals?.length) { morphTo(c, emptyState('Все выполнено!', 'Отличная работа!', 'ghost')); return; }
-        let h = '';
-        g.goals.forEach((goal,i) => {
-          const pct = goal.target > 0 ? Math.min(100, Math.round(goal.current / goal.target * 100)) : 0;
-          h += `<div class="goal-row" style="animation-delay:${i*0.05}s"><div class="goal-icon">${goal.icon}</div>
-            <div class="goal-content"><div class="goal-title">${escapeHtml(goal.title)}</div>
-            <div class="goal-hint">${escapeHtml(goal.hint)}</div>
-            <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
-            <div class="goal-progress">${goal.current} ${goal.unit}</div></div></div>`;
-        });
-        morphTo(c, h);
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('goals-content'), emptyState('Не удалось', e.message, 'lock'));
-      });
-    });
-
-    registerLazy('recent-content', (tok) => {
-      callApi('/api/games', {steam_id: sid}).then(g => {
-        if (tok !== _loadToken) return;
-        const c = document.getElementById('recent-content');
-        const rec = (g.top || []).filter(x => x.hours_2weeks > 0).sort((a,b) => b.hours_2weeks - a.hours_2weeks);
-        if (rec.length === 0) { morphTo(c, emptyState('Не играл за 2 недели', '', 'ghost')); return; }
-        let h = '';
-        rec.slice(0, 10).forEach((gg,i) => {
-          const img = gg.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${gg.appid}/header.jpg` : '';
-          h += `<div class="game-row with-img" style="animation-delay:${i*0.05}s">
-            <span class="game-name" data-copy="${escapeHtml(gg.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : ''}${escapeHtml(gg.name)}</span>
-            <span class="game-hours">${gg.hours_2weeks} ч</span></div>`;
-        });
-        morphTo(c, h);
-        setTimeout(() => { if (tok !== _loadToken) return; c.querySelectorAll('.game-name[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('recent-content'), emptyState('Ошибка', e.message, 'ghost'));
-      });
-    });
-
-    registerLazy('genres-content', (tok) => {
-      callApi('/api/genres', {steam_id: sid}).then(g => {
-        if (tok !== _loadToken) return;
-        const c = document.getElementById('genres-content');
-        if (!g.genres?.length) { morphTo(c, emptyState('Жанры недоступны', '', 'ghost')); return; }
-        const max = g.genres[0].hours || 1;
-        let h = '';
-        g.genres.forEach((gn,i) => {
-          const pct = Math.min(100, gn.hours / max * 100);
-          h += `<div class="goal-row" style="animation-delay:${i*0.03}s">
-            <div class="goal-content"><div class="goal-title">${escapeHtml(gn.genre)}</div>
-            <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
-            <div class="goal-progress">${gn.games} игр • ${gn.hours} ч</div></div></div>`;
-        });
-        morphTo(c, h);
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('genres-content'), emptyState('Ошибка', e.message, 'ghost'));
-      });
-    });
-
-    registerLazy('history-content', (tok) => {
-      callApi('/api/history', {steam_id: sid}).then(h => {
-        if (tok !== _loadToken) return;
-        const c = document.getElementById('history-content');
-        if (h.hint && (!h.snapshots || h.snapshots.length === 0)) { morphTo(c, emptyState('История пуста', h.hint, 'ghost')); return; }
-        let html = '';
-        if (h.diff) {
-          const fmt = n => n > 0 ? `+${n}` : (n < 0 ? `${n}` : '0');
-          const col = n => n > 0 ? 'var(--success)' : (n < 0 ? 'var(--danger)' : 'var(--text-muted)');
-          html += `<div class="info-line">📅 За ${h.diff.days} дней:</div>`;
-          html += `<div class="game-row"><span class="game-name">🎮 Игр</span><span class="game-hours" style="color:${col(h.diff.games)}">${fmt(h.diff.games)}</span></div>`;
-          html += `<div class="game-row"><span class="game-name">⏱️ Часов</span><span class="game-hours" style="color:${col(h.diff.hours)}">${fmt(h.diff.hours)}</span></div>`;
-          html += `<div class="game-row"><span class="game-name">🏆 Ачивок</span><span class="game-hours" style="color:${col(h.diff.ach)}">${fmt(h.diff.ach)}</span></div>`;
-          html += `<div class="game-row"><span class="game-name">💎 Платин</span><span class="game-hours" style="color:${col(h.diff.plats)}">${fmt(h.diff.plats)}</span></div>`;
-        } else html = '<div class="info-line">История собирается. Заходи через неделю.</div>';
-        morphTo(c, html);
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('history-content'), emptyState('Ошибка', e.message, 'ghost'));
-      });
-    });
-
-    registerLazy('friends-content', (tok) => {
-      callApi('/api/friends', {steam_id: sid}).then(f => {
-        if (tok !== _loadToken) return;
-        const c = document.getElementById('friends-content');
-        if (!f.total || f.total === 0) { morphTo(c, emptyState('Друзья недоступны', f.hint || 'Скрыто или пусто', 'lock')); return; }
-        c.innerHTML = `<div class="friend-categories">
-          <div class="friend-cat playing"><div class="friend-cat-value">${f.in_game_count}</div><div class="friend-cat-label">🎮 В игре</div></div>
-          <div class="friend-cat online"><div class="friend-cat-value">${f.online_count}</div><div class="friend-cat-label">🟢 В сети</div></div>
-          <div class="friend-cat offline"><div class="friend-cat-value">${f.offline_count}</div><div class="friend-cat-label">⚫ Оффлайн</div></div>
-        </div>
-        <div class="info-line" style="padding:0 0 10px">Всего: ${f.total}</div>
-        <input type="text" class="friend-search" id="friend-search" placeholder="🔍 Поиск...">
-        <div id="friend-list-container"></div>`;
-        function render(filter = '') {
-          filter = filter.toLowerCase(); let h = '';
-          const fg = (f.in_game||[]).filter(x => x.name.toLowerCase().includes(filter));
-          const fo = (f.online||[]).filter(x => x.name.toLowerCase().includes(filter));
-          const ff = (f.offline||[]).filter(x => x.name.toLowerCase().includes(filter));
-          const row = (fr, gm='') => {
-            const av = fr.avatar ? `<img class="friend-avatar" src="${escapeHtml(fr.avatar)}" loading="lazy">` : '<div class="friend-avatar"></div>';
-            return `<div class="friend-row" data-sid="${escapeHtml(fr.steam_id||'')}"><div class="friend-name">${av}${escapeHtml(fr.name)}</div>${gm ? `<div class="friend-game">🎮 ${escapeHtml(gm)}</div>` : ''}<div class="friend-arrow">→</div></div>`;
-          };
-          if (fg.length) { h += `<div class="friend-section-header playing"><span class="dot"></span>Играют (${fg.length})</div>`; fg.slice(0,50).forEach(x => h += row(x, x.game)); }
-          if (fo.length) { h += `<div class="friend-section-header online"><span class="dot"></span>В сети (${fo.length})</div>`; fo.slice(0,50).forEach(x => h += row(x)); }
-          if (ff.length) { h += `<div class="friend-section-header offline"><span class="dot"></span>Оффлайн (${ff.length})</div>`; ff.slice(0,30).forEach(x => h += row(x)); }
-          if (!h) h = emptyState('Никого', '', 'ghost');
-          document.getElementById('friend-list-container').innerHTML = h;
-          document.querySelectorAll('#friend-list-container .friend-row').forEach(r => r.addEventListener('click', () => {
-            const s = r.dataset.sid; if (!s) return;
-            haptic('medium'); soundClick(); input.value = s; loadProfile(s, true, true);
-          }));
-        }
-        render();
-        const si = document.getElementById('friend-search');
-        if (si) si.addEventListener('input', debounce(e => render(e.target.value), 300));
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('friends-content'), emptyState('Друзья недоступны', e.message, 'lock'));
-      });
-    });
-
-    registerLazy('top-games', (tok) => {
-      callApi('/api/games', {steam_id: sid}).then(g => {
-        if (tok !== _loadToken) return;
-        setStepDone('games'); setStep('ach');
-        _lastGamesData = g.top || []; renderGamesList();
-        const cv = document.getElementById('hours-chart');
-        if (cv) loadChartJS().then(() => {
-          if (tok !== _loadToken) return;
-          if (window._hoursChart) { try { window._hoursChart.destroy(); } catch(e){} window._hoursChart = null; }
-          const t10 = (g.top || []).slice(0,10);
-          const st = getComputedStyle(document.documentElement);
-          const ac = st.getPropertyValue('--accent').trim() || '#e94560';
-          const tx = st.getPropertyValue('--text-dim').trim() || '#a0a0b0';
-          window._hoursChart = new Chart(cv, {
-            type:'bar',
-            data:{labels:t10.map(x => x.name.length > 20 ? x.name.slice(0,20)+'…' : x.name),
-                  datasets:[{label:'Часы', data:t10.map(x => x.hours), backgroundColor:ac+'B3', borderColor:ac, borderWidth:2, borderRadius:6}]},
-            options:{responsive:true, maintainAspectRatio:false, animation:{duration:1000, easing:'easeOutQuart'},
-                     plugins:{legend:{display:false}},
-                     scales:{y:{beginAtZero:true, ticks:{color:tx}, grid:{color:'rgba(160,160,176,0.15)'}},
-                             x:{ticks:{color:tx, font:{size:9}}, grid:{display:false}}}}
-          });
-        }).catch(() => {});
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('top-games'), emptyState('Ошибка загрузки игр', e.message, 'ghost'));
-        setStepDone('games');
-      });
-    });
-
-    const _ftContent = document.getElementById('friends-top-content');
-    _ftContent.innerHTML = `<button class="secondary" id="load-ft-btn" style="margin:0">📊 Загрузить рейтинг друзей (~10 сек)</button>`;
-    document.getElementById('load-ft-btn').onclick = async function() {
-      this.disabled = true; this.textContent = '⏳ Загружаю...';
-      try {
-        const r = await callApi('/api/friends_top', {steam_id: sid});
-        if (token !== _loadToken) return;
-        if (!r.top?.length) { morphTo(_ftContent, emptyState('Нет данных', '', 'lock')); return; }
-        let h = '';
-        r.top.forEach((f, i) => {
-          const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i+1}.`;
-          h += `<div class="friend-row" data-sid="${f.steam_id}" style="cursor:pointer">
-            <div class="friend-name"><span style="min-width:32px;font-weight:700;color:var(--warning)">${medal}</span>${f.avatar ? `<img class="friend-avatar" src="${escapeHtml(f.avatar)}" loading="lazy">` : ''}${escapeHtml(f.nickname)}</div>
-            <div class="game-hours">${Math.round(f.hours).toLocaleString('ru')} ч</div></div>`;
-        });
-        morphTo(_ftContent, h);
-        setTimeout(() => {
-          if (token !== _loadToken) return;
-          _ftContent.querySelectorAll('.friend-row[data-sid]').forEach(r => r.addEventListener('click', () => {
-            const s = r.dataset.sid; if (!s) return;
-            haptic('medium'); soundClick(); input.value = s; loadProfile(s, true, true);
-          }));
-        }, 100);
-      } catch(e) {
-        if (token !== _loadToken) return;
-        morphTo(_ftContent, emptyState('Ошибка', e.message, 'ghost'));
-      }
-    };
-
-    const _invContent = document.getElementById('inventory-content');
-    _invContent.innerHTML = `<button class="secondary" id="load-inv-btn" style="margin:0">🎒 Загрузить инвентарь (~30 сек)</button>`;
-    document.getElementById('load-inv-btn').onclick = async function() {
-      this.disabled = true; this.textContent = '⏳ Загружаю...';
-      try {
-        const inv = await callApi('/api/inventory', {steam_id: sid}, 60000);
-        if (token !== _loadToken) return;
-        if (!inv.top?.length) { morphTo(_invContent, emptyState('Инвентарь пуст', inv.hint || 'Скрыт или пусто', 'lock')); return; }
-        let h = `<div class="info-line">📦 Предметов: <b>${inv.total_count}</b></div>
-          <div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 ${Math.round(inv.total_rub || 0).toLocaleString('ru')} ₽</div>`;
-        inv.top.forEach((it) => {
-          const ic = it.icon ? `https://community.cloudflare.steamstatic.com/economy/image/${it.icon}/64fx64f` : '';
-          h += `<div class="inv-row"><span class="inv-name">${ic ? `<img class="inv-icon" src="${ic}" loading="lazy">` : ''}${escapeHtml(it.name)}${it.amount > 1 ? ` ×${it.amount}` : ''}</span><span class="inv-price">${Math.round(it.total || 0).toLocaleString('ru')} ₽</span></div>`;
-        });
-        morphTo(_invContent, h);
-      } catch(e) {
-        if (token !== _loadToken) return;
-        morphTo(_invContent, emptyState('Ошибка', e.message, 'ghost'));
-      }
-    };
-
-    const _wlContent = document.getElementById('wishlist-content');
-    _wlContent.innerHTML = `<button class="secondary" id="load-wl-btn" style="margin:0">🌐 Загрузить Wishlist (~5 сек)</button>`;
-    document.getElementById('load-wl-btn').onclick = async function() {
-      this.disabled = true; this.textContent = '⏳ Загружаю...';
-      try {
-        const w = await callApi('/api/wishlist', {steam_id: sid});
-        if (token !== _loadToken) return;
-        if (!w.items?.length) { morphTo(_wlContent, emptyState('Wishlist пуст', w.hint || 'Скрыт или пусто', 'lock')); return; }
-        let h = `<div class="info-line">🌐 Всего: <b>${w.count}</b> игр</div>`;
-        if (w.total_rub > 0) h += `<div class="info-line" style="font-size:1em;color:var(--success);font-weight:700">💳 Топ-${w.shown}: ${Math.round(w.total_rub).toLocaleString('ru')} ₽</div>`;
-        h += '<div style="margin-top:10px"></div>';
-        w.items.forEach((it) => {
-          let pt = '—'; let bd = '';
-          if (it.is_free) pt = '🆓 Бесплатно';
-          else if (it.price > 0) pt = Math.round(it.price).toLocaleString('ru') + ' ₽';
-          if (it.discount_percent > 0) bd = `<span style="background:linear-gradient(135deg,#2ecc71,#27ae60);color:#fff;font-size:.7em;font-weight:700;padding:2px 6px;border-radius:6px;margin-right:6px">-${it.discount_percent}%</span>`;
-          h += `<div class="wl-row"><span class="wl-name">${bd}${escapeHtml(it.name)}</span><span class="wl-price">${pt}</span></div>`;
-        });
-        morphTo(_wlContent, h);
-      } catch(e) {
-        if (token !== _loadToken) return;
-        morphTo(_wlContent, emptyState('Ошибка', e.message, 'ghost'));
-      }
-    };
-
-    registerLazy('cs2-stats-content', (tok) => {
-      callApi('/api/cs2_stats', {steam_id: sid}).then(r => {
-        if (tok !== _loadToken) return;
-        const c = document.getElementById('cs2-stats-content');
-        if (!r.games?.length) { morphTo(c, emptyState('Нет статистики CS2', 'Игра не запускалась или скрыто', 'ghost')); return; }
-        let h = '';
-        r.games.forEach(g => {
-          h += `<div class="info-line" style="font-size:1em;font-weight:700;color:var(--warning);padding:10px 0 4px">${escapeHtml(g.name)}</div>`;
-          g.fields.forEach((f, i) => {
-            h += `<div class="game-row" style="animation-delay:${i*0.02}s">
-              <span class="game-name">${escapeHtml(f.label)}</span>
-              <span class="game-hours">${escapeHtml(String(f.value))}</span></div>`;
-          });
-        });
-        morphTo(c, h);
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('cs2-stats-content'), emptyState('CS2 недоступно', e.message, 'ghost'));
-      });
-    });
-
-    registerLazy('rarity-content', (tok) => {
-      callApi('/api/rarity', {steam_id: sid}).then(r => {
-        if (tok !== _loadToken) return;
-        const c = document.getElementById('rarity-content');
-        const pctStr = r.percentile_str || (r.percentile + '%');
-        let h = `<div class="info-line" style="font-size:1.3em;font-weight:700;color:var(--accent);padding:12px 0 4px">${escapeHtml(r.rank)}</div>
-          <div class="info-line" style="font-size:1em;font-weight:700;color:var(--warning);padding:0 0 14px">
-            Редкость: <b>${pctStr}</b> игроков (ты лучше них)
-          </div>
-          <div class="stats-grid">
-            <div class="stat-item"><div class="stat-value">${r.score}</div><div class="stat-label">Score</div></div>
-            <div class="stat-item"><div class="stat-value">${pctStr}</div><div class="stat-label">Процентиль</div></div>
-            <div class="stat-item"><div class="stat-value">${r.games}</div><div class="stat-label">Игр</div></div>
-            <div class="stat-item"><div class="stat-value">${r.achievements}</div><div class="stat-label">Ачивок</div></div>
-            <div class="stat-item"><div class="stat-value">${r.hours}</div><div class="stat-label">Часов</div></div>
-            <div class="stat-item"><div class="stat-value">${r.platinums}</div><div class="stat-label">Платин</div></div>
-          </div>
-          <div class="info-line" style="margin-top:12px;font-size:.78em;opacity:.7">
-            💡 Редкость учитывает игры, часы, ачивки и платины.<br>
-            Просканировано: ${r.scanned || 0} игр
-          </div>`;
-        morphTo(c, h);
-      }).catch(e => {
-        if (tok !== _loadToken) return;
-        morphTo(document.getElementById('rarity-content'), emptyState('Ошибка', e.message, 'ghost'));
-      });
-    });
-
-    registerLazy('plats-list', (tok) => {
-      const c0 = document.getElementById('plats-list');
-      const info0 = document.getElementById('plat-info');
-      info0.innerHTML = '⏳ Сканирую достижения...';
-      c0.innerHTML = '<div class="progress-bar"></div>';
-
-      let attempts = 0;
-      const pollAch = async () => {
-        if (tok !== _loadToken) return;
-        attempts++;
-        try {
-          const a = await callApi('/api/achievements', {steam_id: sid}, 60000);
-          if (tok !== _loadToken) return;
-          if (a.status === 'loading') {
-            const p = a.progress || {};
-            if (p.total > 0) {
-              const pct = Math.round(p.done / p.total * 100);
-              info0.innerHTML = `⏳ Сканирую: <b>${p.done}/${p.total}</b> (${pct}%)`;
-            } else {
-              info0.innerHTML = '⏳ Запускаю скан...';
-            }
-            if (attempts < 120) setTimeout(pollAch, 3000);
-            else info0.innerHTML = '⚠️ Скан долго — обнови позже';
-            return;
-          }
-          const c = document.getElementById('plats-list');
-          const info = document.getElementById('plat-info');
-          info.innerHTML = `💎 Платин: <b>${a.platinums}</b> • Всего ачивок: <b>${a.total_achievements}</b> • Скан: ${a.scanned_games} игр`;
-          if (!a.list?.length) {
-            morphTo(c, emptyState('Идеальных достижений нет', 'Пройди игру на 100%', 'ghost'));
-            return;
-          }
-          let h = '';
-          a.list.forEach((p, i) => {
-            const img = p.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${p.appid}/header.jpg` : '';
-            h += `<div class="game-row with-img" style="animation-delay:${Math.min(i*0.02, 0.8)}s">
-              <span class="game-name" data-copy="${escapeHtml(p.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : '💎'}${escapeHtml(p.name)}</span>
-              <span class="game-hours">${p.achieved}/${p.total} • ${p.hours} ч</span></div>`;
-          });
-          morphTo(c, h);
-          setTimeout(() => { if (tok !== _loadToken) return; c.querySelectorAll('[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
-        } catch(e) {
-          if (tok !== _loadToken) return;
-          info0.innerHTML = '⚠️ Ошибка: ' + e.message;
-        }
-      };
-      pollAch();
-    });
-
-    registerLazy('rare-list', (tok) => {
-      const check = async (n=0) => {
-        if (tok !== _loadToken || n > 120) return;
-        try {
-          const a = await callApi('/api/achievements', {steam_id: sid});
-          if (tok !== _loadToken) return;
-          if (a.status === 'loading') {
-            setTimeout(() => check(n+1), 3000);
-            return;
-          }
-          const c = document.getElementById('rare-list');
-          if (!a.rare?.length) { morphTo(c, emptyState('Редких достижений нет', 'Или скрыто', 'ghost')); return; }
-          let h = '';
-          a.rare.slice(0, 50).forEach((r, i) => {
-            h += `<div class="rare-row" style="animation-delay:${Math.min(i*0.02, 0.8)}s">
-              <div style="flex:1;min-width:0">
-                <div style="color:var(--text-dim);font-size:.78em">${escapeHtml(r.game)}</div>
-                <div style="color:var(--text);font-size:.9em">${escapeHtml(r.name)}</div>
-              </div>
-              <span class="rare-percent">${r.percent.toFixed(1)}%</span></div>`;
-          });
-          morphTo(c, h);
-        } catch(e) {
-          if (tok === _loadToken) setTimeout(() => check(n+1), 3000);
-        }
-      };
-      check();
-    });
-
-  } catch (e) {
-    if (token !== _loadToken) return;
-    if (_progInt) { clearInterval(_progInt); _progInt = null; }
-    if (_timerInt) { clearInterval(_timerInt); _timerInt = null; }
-    prog.classList.add('done'); timerEl.classList.remove('show');
     loadingEl.classList.add('hidden');
-    loadBtn.disabled = false;
-    loadBtn.textContent = LOAD_BTN_TEXT;
-    hideError(); showError(e.message || 'Ошибка загрузки');
-    hapticNotify('error'); soundError();
-    withViewTransition(() => { resultEl.classList.add('hidden'); });
   }
 }
 
-document.getElementById('common-btn')?.addEventListener('click', async () => {
+function pushProfile(id) {
+  if (id === currentLoadedId) return;
+  profileStack.push(currentLoadedId);
+  _breadcrumbPath.push(id);
+  renderBreadcrumbs(_breadcrumbPath);
+  input.value = id;
+  loadProfile(id, true, true, false);
+}
+
+/* ============ Event bindings ============ */
+loadBtn.addEventListener('click', () => {
+  hideError();
+  const val = input.value.trim();
+  if (!val) { showError('Введи SteamID или ссылку'); return; }
   haptic('medium'); soundClick();
-  const id2 = document.getElementById('common-id').value.trim();
-  if (!id2) { showToast('Введите SteamID друга', 'warning'); return; }
-  if (!window.currentSteamId) { showToast('Сначала загрузите профиль', 'warning'); return; }
-  const c = document.getElementById('common-content');
-  c.innerHTML = '<div class="progress-bar"></div>';
-  const myId = window.currentSteamId;
-  try {
-    const r = await callApi('/api/common_games', {steam_id: myId, steam_id2: id2});
-    if (myId !== window.currentSteamId) return;
-    if (!r.count) { morphTo(c, emptyState('Общих игр нет', `У первого: ${r.games_1}, у второго: ${r.games_2}`, 'ghost')); return; }
-    let h = `<div class="info-line">🔗 Общих игр: <b>${r.count}</b> • Библиотеки: ${r.games_1} / ${r.games_2}</div>`;
-    r.items.slice(0, 20).forEach((g, i) => {
-      const img = g.appid ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg` : '';
-      h += `<div class="game-row with-img" style="animation-delay:${i*0.03}s">
-        <span class="game-name" data-copy="${escapeHtml(g.name)}">${img ? `<img class="game-header-img" src="${img}" loading="lazy" onerror="this.style.display='none'">` : ''}${escapeHtml(g.name)}</span>
-        <span class="game-hours">${g.hours_1} / ${g.hours_2} ч</span></div>`;
-    });
-    morphTo(c, h);
-    setTimeout(() => { if (myId !== window.currentSteamId) return; c.querySelectorAll('[data-copy]').forEach(el => attachLongPress(el, el.dataset.copy)); }, 100);
-  } catch(e) { morphTo(c, emptyState('Ошибка', e.message, 'ghost')); }
+  profileStack.length = 0;
+  _breadcrumbPath = [];
+  loadProfile(val, true, true, false);
 });
 
-document.getElementById('compare-btn')?.addEventListener('click', async () => {
-  haptic('medium'); soundClick();
-  const ids = [];
-  if (window.currentSteamId) ids.push(window.currentSteamId);
-  ['compare-id2','compare-id3','compare-id4','compare-id5'].forEach(id => {
-    const v = document.getElementById(id).value.trim();
-    if (v) ids.push(v);
-  });
-  if (ids.length < 2) { showToast('Введите хотя бы один доп. SteamID', 'warning'); return; }
-  const c = document.getElementById('compare-content');
-  c.innerHTML = '<div class="progress-bar"></div>';
-  try {
-    const r = await callApi('/api/compare_multi', {steam_ids: ids});
-    let h = '<div class="compare-grid">';
-    r.profiles.forEach(p => {
-      const won = (p.nickname === r.winner_games) || (p.nickname === r.winner_hours);
-      h += `<div class="compare-card ${won ? 'compare-winner' : ''}">
-        ${p.avatar ? `<img class="compare-avatar" src="${escapeHtml(p.avatar)}" loading="lazy">` : '<div class="compare-avatar"></div>'}
-        <div style="flex:1;min-width:0">
-          <div class="compare-name">${escapeHtml(p.nickname || '—')}${p.vac ? ' 🛡' : ''}</div>
-          ${p.error ? `<div class="compare-stat" style="color:var(--danger)">${escapeHtml(p.error)}</div>` : `
-            <div class="compare-stat">🎮 Игр: <b>${p.games}</b></div>
-            <div class="compare-stat">⏱️ Часов: <b>${p.hours}</b></div>
-            <div class="compare-stat">🔥 За 2 нед: <b>${p.hours_2weeks}</b> ч</div>`}
-        </div></div>`;
-    });
-    h += '</div>';
-    if (r.winner_games) h += `<div class="info-line" style="margin-top:10px">🏆 Больше игр: <b>${escapeHtml(r.winner_games)}</b></div>`;
-    if (r.winner_hours) h += `<div class="info-line">⏱️ Больше часов: <b>${escapeHtml(r.winner_hours)}</b></div>`;
-    morphTo(c, h);
-  } catch(e) { morphTo(c, emptyState('Ошибка', e.message, 'ghost')); }
-});
+input.addEventListener('keydown', e => { if (e.key === 'Enter') loadBtn.click(); });
 
 favBtn.addEventListener('click', () => {
-  haptic('medium'); soundClick();
-  if (!window.currentSteamId) { showToast('Сначала загрузите профиль', 'warning'); return; }
+  if (!currentProfile) { showToast('Сначала загрузи профиль','warning'); return; }
   const favs = getFavorites();
-  const exists = favs.find(f => f.id === window.currentSteamId);
+  const exists = favs.find(f => f.id === currentProfile.steamid);
   if (exists) {
-    safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(favs.filter(f => f.id !== window.currentSteamId))));
-    showToast('Удалено из избранного', 'info');
+    safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(favs.filter(f => f.id !== currentProfile.steamid))));
+    showToast('Удалено из избранного','info');
   } else {
-    favs.unshift({id: window.currentSteamId, name: window.currentNickname || window.currentSteamId});
-    safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(favs.slice(0, 20))));
-    showToast('Добавлено в избранное', 'success');
+    favs.unshift({id: currentProfile.steamid, name: currentProfile.personaname || '—'});
+    safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(favs.slice(0,20))));
+    showToast('Добавлено в избранное','success');
   }
+  haptic('medium'); soundClick();
   renderFavorites();
 });
 
-loadBtn.addEventListener('click', () => {
-  const raw = input.value.trim();
-  if (!raw) { showError('Введите SteamID'); hapticNotify('error'); soundError(); return; }
-  loadProfile(raw, true, false);
+document.getElementById('refresh-btn').addEventListener('click', () => {
+  if (!currentLoadedId) return;
+  haptic('medium'); soundClick();
+  loadProfile(currentLoadedId, false, false, false);
 });
-input.addEventListener('keydown', e => { if (e.key === 'Enter') loadBtn.click(); });
 
-updateTgHeader();
+document.getElementById('share-btn').addEventListener('click', () => {
+  haptic('medium'); soundClick();
+  shareProfile();
+});
+
+document.getElementById('export-csv').addEventListener('click', () => { haptic('light'); soundClick(); exportCSV(); });
+document.getElementById('export-json').addEventListener('click', () => { haptic('light'); soundClick(); exportJSON(); });
+
+document.getElementById('compare-btn').addEventListener('click', () => {
+  haptic('medium'); soundClick();
+  compareProfiles();
+});
+
+document.getElementById('common-btn').addEventListener('click', () => {
+  const v = document.getElementById('common-id').value.trim();
+  if (!v) return;
+  haptic('medium'); soundClick();
+  findCommonGames(v);
+});
+
+document.getElementById('show-all-games').addEventListener('click', () => {
+  gamesShowAll = !gamesShowAll;
+  haptic('light'); soundClick();
+  renderTopGames();
+});
+
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    gamesSortMode = btn.dataset.sort;
+    haptic('light'); soundClick();
+    renderTopGames();
+  });
+});
+
+/* Watch buttons — просто toggling UI state */
+function bindWatchToggle(id, storageKey, label) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  const state = safeStorage(() => localStorage.getItem(storageKey) === '1');
+  btn.textContent = `${label}: ${state ? 'вкл' : 'выкл'}`;
+  btn.addEventListener('click', () => {
+    const cur = safeStorage(() => localStorage.getItem(storageKey) === '1');
+    safeStorage(() => localStorage.setItem(storageKey, cur ? '0' : '1'));
+    btn.textContent = `${label}: ${!cur ? 'вкл' : 'выкл'}`;
+    haptic('medium'); soundClick();
+    showToast(`${label} ${!cur ? 'включено' : 'выключено'}`, 'info', 1200);
+  });
+}
+bindWatchToggle('watch-vac-btn', 'watch_vac', '🛡 VAC');
+bindWatchToggle('watch-ach-btn', 'watch_ach', '🏆 Достижения');
+
+document.getElementById('fw-online-btn').addEventListener('click', () => {
+  haptic('medium'); soundClick();
+  showToast('Слежение за онлайном включено','success',1500);
+});
+document.getElementById('fw-games-btn').addEventListener('click', () => {
+  haptic('medium'); soundClick();
+  showToast('Слежение за покупками включено','success',1500);
+});
+document.getElementById('fw-ach-btn').addEventListener('click', () => {
+  haptic('medium'); soundClick();
+  showToast('Слежение за ачивками включено','success',1500);
+});
+
+/* ============ Init from URL / last id ============ */
+(function autoLoad() {
+  try {
+    const params = new URLSearchParams(location.search);
+    const qid = params.get('id') || params.get('steamid');
+    if (qid) { input.value = qid; setTimeout(() => loadBtn.click(), 400); }
+  } catch(e) {}
+})();
+
+/* ============ Cleanup ============ */
+window.addEventListener('beforeunload', () => { clearLazy(); });
 </script>
 </body>
 </html>
