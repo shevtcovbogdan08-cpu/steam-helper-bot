@@ -1163,8 +1163,8 @@ function renderGenres(genres) {
   morphTo(el, html);
 }
 
-/* =============== Render: history diff =============== */
-function renderHistory(diff) {
+/* =============== Render: profile changes diff =============== */
+function renderProfileHistory(diff) {
   const el = document.getElementById('history-content');
   const items = diff?.items || [];
   if (!items.length) {
@@ -1172,10 +1172,9 @@ function renderHistory(diff) {
     return;
   }
   const html = items.map(it => {
-    let sign = '', color = 'var(--t2)';
     if (it.kind === 'level' || it.kind === 'ach') {
-      sign = it.delta > 0 ? '+' : '';
-      color = it.delta > 0 ? 'var(--ok)' : 'var(--er)';
+      const sign = it.delta > 0 ? '+' : '';
+      const color = it.delta > 0 ? 'var(--ok)' : 'var(--er)';
       return `<div class="game-row">
         <div class="game-name">${escapeHtml(it.label)}</div>
         <div class="game-hours" style="color:${color}">${sign}${it.delta}${it.unit||''}</div>
@@ -1187,7 +1186,6 @@ function renderHistory(diff) {
         <div class="game-hours plus">новая · ${it.delta}${it.unit||''}</div>
       </div>`;
     }
-    // hours
     return `<div class="game-row">
       <div class="game-name">${escapeHtml(it.label)}</div>
       <div class="game-hours plus">+${it.delta}${it.unit||' ч'}</div>
@@ -1386,7 +1384,8 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
   hideError();
   loadingEl.classList.remove('hidden');
   loadBtn.disabled = true;
-  loadBtn.querySelector('span') && (loadBtn.querySelector('span').textContent = 'Загрузка...');
+  const lbSpan = loadBtn.querySelector('span');
+  if (lbSpan) lbSpan.textContent = 'Загрузка...';
   resetLoadSteps(); setLoadStep('profile');
   document.getElementById('load-timer').classList.add('show');
   const startTime = Date.now();
@@ -1407,7 +1406,6 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
     currentFriends = data.friends || [];
     currentData = data;
 
-    // add level + achievements to profile for goals
     currentProfile.level = data.level?.level || 0;
     currentProfile.total_achievements = data.achievements?.total || 0;
 
@@ -1464,7 +1462,7 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
     setTimeout(() => { topProgress.classList.remove('done'); topProgress.style.width = '0'; }, 600);
     loadingEl.classList.add('hidden');
     loadBtn.disabled = false;
-    loadBtn.querySelector('span') && (loadBtn.querySelector('span').textContent = 'Показать статистику');
+    if (lbSpan) lbSpan.textContent = 'Показать статистику';
   }
 }
 
