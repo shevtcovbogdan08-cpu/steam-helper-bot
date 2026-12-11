@@ -451,7 +451,6 @@ const THEME_BG = {dark:'#050608', light:'#EEF1F6', cyberpunk:'#07020F', matrix:'
 function updateTgHeader() {
   if (!tg) return;
   try {
-    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
     const bgc = THEME_BG[document.documentElement.getAttribute('data-theme')] || '#050608';
     tg.setHeaderColor(bgc); tg.setBackgroundColor(bgc);
   } catch(e) {}
@@ -459,13 +458,15 @@ function updateTgHeader() {
 function chartColors() {
   const st = getComputedStyle(document.documentElement);
   const g = k => st.getPropertyValue(k).trim();
-  return {a: g('--ac2') || '#38BDF8', r: g('--acr') || '56,189,248', t: g('--t3') || '#697082', g: g('--grid') || 'rgba(255,255,255,.06)', p: g('--pop') || '#0C0E14'};
+  return {a: g('--ac2') || '#38BDF8', t: g('--t3') || '#697082', g: g('--grid') || 'rgba(255,255,255,.06)'};
 }
 function recolorChart() {
   if (!window._hoursChart) return;
   try {
-    window._cc = chartColors(); const c = window._hoursChart;
-    c.options.scales.x.ticks.color = window._cc.t; c.options.scales.y.ticks.color = window._cc.t; c.options.scales.y.grid.color = window._cc.g;
+    const c = window._hoursChart; const cc = chartColors();
+    c.options.scales.x.ticks.color = cc.t;
+    c.options.scales.y.ticks.color = cc.t;
+    c.options.scales.y.grid.color = cc.g;
     c.update('none');
   } catch(e) {}
 }
@@ -664,6 +665,7 @@ function getHistory() { return safeStorage(() => JSON.parse(localStorage.getItem
 function getFavorites() { return safeStorage(() => JSON.parse(localStorage.getItem(FAV_KEY) || '[]'), []); }
 function getCollapsed() { return safeStorage(() => JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '{}'), {}); }
 function setCollapsed(o) { safeStorage(() => localStorage.setItem(COLLAPSED_KEY, JSON.stringify(o))); }
+
 function addToHistory(id) {
   let h = getHistory().filter(x => x !== id); h.unshift(id); h = h.slice(0, 10);
   safeStorage(() => localStorage.setItem(HISTORY_KEY, JSON.stringify(h))); renderHistory();
@@ -685,7 +687,7 @@ function renderFavorites() {
   row.classList.remove('hidden'); row.innerHTML = '';
   f.forEach(fav => {
     const chip = document.createElement('div'); chip.className = 'fav-chip';
-    chip.innerHTML = `${ico('star')}<span>${escapeHtml(fav.name)}</span><span class="remove">${ico('x')}</span>`;
+    chip.innerHTML = `${ico('star')} <span>${escapeHtml(fav.name)}</span> <span class="remove">${ico('x')}</span>`;
     chip.addEventListener('click', e => {
       if (e.target.closest('.remove')) {
         e.stopPropagation(); haptic('medium'); soundClick();
@@ -705,21 +707,15 @@ const favBtn = document.getElementById('fav-btn');
 const errorEl = document.getElementById('error');
 const loadingEl = document.getElementById('loading');
 const resultEl = document.getElementById('result');
-const compareCard = document.getElementById('compare-card');
 const backBtn = document.getElementById('back-btn');
 const tabbar = document.getElementById('tabbar');
 const topProgress = document.getElementById('top-progress');
 
 const profileStack = [];
 let currentLoadedId = null;
-const LOAD_BTN_TEXT = 'Показать статистику';
-function setLoadBtn(l) { loadBtn.innerHTML = l ? '<span class="spin"></span><span>Загрузка</span>' : '<span>' + LOAD_BTN_TEXT + '</span>'; }
-
-/* =============== State =============== */
 let currentProfile = null;
 let currentGames = [];
-let currentAchievements = [];
-let currentRecent = [];
+let currentData = null;
 let currentFriends = [];
 let gamesSortMode = 'hours';
 let gamesShowAll = false;
@@ -728,12 +724,14 @@ let gamesShowAll = false;
 function showError(msg) { errorEl.textContent = msg; errorEl.classList.remove('hidden'); showToast(msg, 'error', 4000); }
 function hideError() { errorEl.classList.add('hidden'); }
 function animateNumber(el, target, suffix = '') {
-  const dur = 1100, st = performance.now(), isF = target % 1 !== 0, u = suffix.trim();
-  const set = v => { el.innerHTML = (isF ? v.toLocaleString('ru', {minimumFractionDigits:1, maximumFractionDigits:1}) : Math.round(v).toLocaleString('ru')) + (u ? `<span class="unit">${u}</span>` : ''); };
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { set(target); return; }
-  (function f(now) { const p = Math.min((now - st) / dur, 1); set(target * (1 - Math.pow(1 - p, 4))); if (p < 1) requestAnimationFrame(f); })(st);
+  const dur = 700; const st = performance.now(); const isF = target % 1 !== 0;
+  function u(now) {
+    const p = Math.min((now - st) / dur, 1); const e = 1 - Math.pow(1 - p, 3); const c = target * e;
+    el.textContent = (isF ? c.toLocaleString('ru', {minimumFractionDigits:1, maximumFractionDigits:1}) : Math.round(c).toLocaleString('ru')) + suffix;
+    if (p < 1) requestAnimationFrame(u);
+  }
+  requestAnimationFrame(u);
 }
-function hoursHTML(h) { const s = fmtHours(h); const m = s.match(/^(.*?)\s*(ч|мин)$/); return m ? `${m[1]}<span class="u">${m[2]}</span>` : s; }
 function fmtHours(h) {
   if (h == null || isNaN(h)) return '—';
   if (h < 1) return Math.round(h * 60) + ' мин';
@@ -752,7 +750,7 @@ function memberSinceText(tc) {
   const ts = tc * 1000; const d = new Date(ts);
   const y = Math.floor((Date.now() - ts) / (365.25 * 86400 * 1000));
   const m = ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
-  return `С ${d.getDate()} ${m[d.getMonth()]} ${d.getFullYear()} • ${y} ${yearsWord(y)}`;
+  return `С ${d.getDate()} ${m[d.getMonth()]} ${d.getFullYear()} · ${y} ${yearsWord(y)}`;
 }
 function yearsWord(n) {
   const m = n % 100, k = n % 10;
@@ -762,7 +760,7 @@ function yearsWord(n) {
   return 'лет';
 }
 function onlineText(state, game) {
-  if (game) return {text:'В игре: ' + game, cls:'in-game'};
+  if (game) return {text:'Играет: ' + game, cls:'in-game'};
   if (state === 1) return {text:'В сети', cls:''};
   if (state === 2) return {text:'Занят', cls:''};
   if (state === 3) return {text:'Отошёл', cls:''};
@@ -784,7 +782,7 @@ function setLoadStep(step) {
 function resetLoadSteps() { document.querySelectorAll('.load-step').forEach(s => s.classList.remove('active','done')); }
 
 /* =============== API =============== */
-async function callApi(ep, body, timeoutMs = 30000) {
+async function callApi(ep, body, timeoutMs = 60000) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   const headers = {'Content-Type': 'application/json'};
@@ -808,15 +806,37 @@ async function callApi(ep, body, timeoutMs = 30000) {
   }
   if (!r.ok) {
     const msg = (d && (d.detail || d.error)) || ('HTTP ' + r.status);
-    if (r.status === 403) {
-      const err = new Error(msg); err.code = 403; throw err;
-    }
-    throw new Error(msg);
+    const err = new Error(msg); err.code = r.status; throw err;
   }
   return d;
 }
 
-/* =============== Renderers =============== */
+/* =============== Game image with fallback =============== */
+function gameImg(hd, fb, cls = 'game-header-img') {
+  const safeHd = escapeHtml(hd || '');
+  const safeFb = escapeHtml(fb || '');
+  return `<img class="${cls}" src="${safeHd}" data-fb="${safeFb}" loading="lazy" alt=""
+    onerror="if(this.dataset.st===&quot;1&quot;){const d=document.createElement('div');d.className='img-ph game';d.innerHTML='${escapeHtml('<svg class="i" aria-hidden="true"><use href="#i-gamepad"/></svg>')}';this.replaceWith(d);}else{this.dataset.st='1';this.src=this.dataset.fb||'';}">`;
+}
+
+/* =============== Empty state =============== */
+function emptyState(title, desc = '', icon = 'inbox') {
+  return `<div class="empty-state"><div class="es-ic">${ico(icon)}</div><div class="empty-state-title">${escapeHtml(title)}</div>${desc ? `<div class="empty-state-desc">${escapeHtml(desc)}</div>` : ''}</div>`;
+}
+
+/* =============== Tab navigation =============== */
+function switchTab(name) {
+  document.querySelectorAll('.tabbar-item').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.dataset.pane === name));
+  const idx = ['profile','games','friends','ach','level'].indexOf(name);
+  const ind = document.querySelector('.tab-ind');
+  if (ind) ind.style.setProperty('--ti', Math.max(0, idx));
+}
+document.querySelectorAll('.tabbar-item').forEach(item => {
+  item.addEventListener('click', () => { haptic('light'); soundClick(); switchTab(item.dataset.tab); window.scrollTo({top:0,behavior:'smooth'}); });
+});
+
+/* =============== Render: profile =============== */
 function renderProfile(p) {
   const av = document.getElementById('avatar');
   const wrap = document.getElementById('avatar-wrap');
@@ -829,18 +849,19 @@ function renderProfile(p) {
   } else wrap.classList.remove('shimmer');
 
   document.getElementById('nickname').textContent = p.personaname || '—';
-  document.getElementById('country').innerHTML = ico('globe') + escapeHtml(p.loccountrycode || '—');
+  document.getElementById('country').innerHTML = ico('globe') + ' ' + escapeHtml(p.loccountrycode || '—');
 
   const on = onlineText(p.personastate, p.gameextrainfo);
   const osEl = document.getElementById('online-status');
-  osEl.className = 'online-status ' + on.cls; document.getElementById('av-dot').className = 'dot-st ' + (on.cls || 'online');
+  osEl.className = 'online-status ' + on.cls;
   document.getElementById('online-text').textContent = on.text;
 
+  const dot = document.getElementById('av-dot');
+  dot.className = 'dot-st ' + (p.gameextrainfo ? 'in-game' : (p.personastate > 0 ? 'online' : 'offline'));
+
   const ms = document.getElementById('member-since');
-  if (p.timecreated) {
-    ms.innerHTML = ico('calendar') + escapeHtml(memberSinceText(p.timecreated));
-    ms.classList.remove('hidden');
-  } else ms.classList.add('hidden');
+  if (p.timecreated) { ms.innerHTML = ico('calendar') + ' ' + escapeHtml(memberSinceText(p.timecreated)); ms.classList.remove('hidden'); }
+  else ms.classList.add('hidden');
 
   const sr = document.getElementById('steamid-row');
   if (p.steamid) {
@@ -851,15 +872,15 @@ function renderProfile(p) {
   } else sr.classList.add('hidden');
 
   const vac = document.getElementById('vac-badge');
-  if (p.vac_banned === true || p.vac_banned === 1) {
-    vac.innerHTML = ico('shield-x') + 'VAC бан';
+  if (p.vac_banned) {
+    vac.innerHTML = ico('shield-x') + ' VAC';
     vac.className = 'vac-badge banned';
     vac.style.display = '';
-  } else if (p.vac_banned === false || p.vac_banned === 0) {
-    vac.innerHTML = ico('shield-check') + 'Без VAC';
+  } else {
+    vac.innerHTML = ico('shield-check') + ' Без VAC';
     vac.className = 'vac-badge clean';
     vac.style.display = '';
-  } else vac.style.display = 'none';
+  }
 
   const openBtn = document.getElementById('open-steam-btn');
   openBtn.href = p.profileurl || ('https://steamcommunity.com/profiles/' + (p.steamid || ''));
@@ -874,28 +895,25 @@ function renderProfile(p) {
 
   animateNumber(document.getElementById('stat-games'), Number(p.total_games || 0));
   animateNumber(document.getElementById('stat-hours'), Number(p.total_hours || 0), ' ч');
-  { const h2 = Number(p.hours_2weeks || 0), e2 = document.getElementById('stat-2weeks'); if (h2 >= 1) animateNumber(e2, h2, ' ч'); else e2.innerHTML = hoursHTML(h2); }
+  document.getElementById('stat-2weeks').textContent = fmtHours(p.hours_2weeks || 0);
   animateNumber(document.getElementById('stat-ach'), Number(p.total_achievements || 0));
-
-  const pp = document.getElementById('profile-price');
-  if (p.library_price != null && !isNaN(p.library_price)) {
-    pp.classList.remove('hidden');
-    document.getElementById('pp-value').textContent = fmtPrice(p.library_price);
-    document.getElementById('pp-sub').textContent = p.library_price_sub || 'по текущим ценам Steam';
-  } else pp.classList.add('hidden');
 }
 
+/* =============== Render: level =============== */
 function renderLevel(data) {
   data = data || {};
   const lvl = Number(data.level || 0);
   const xp = Number(data.xp || 0);
-  const nextXp = Number(data.xp_needed || 0);
-  const pct = nextXp > 0 ? Math.min(100, Math.round((xp / nextXp) * 100)) : 0;
+  const xpNeeded = Number(data.xp_needed || 0);
+  const xpCurrent = Number(data.xp_current_level || 0);
+  const nextLevelTotal = xpCurrent + xpNeeded;
+  const pct = nextLevelTotal > 0 ? Math.min(100, Math.round((xpCurrent / nextLevelTotal) * 100)) : 0;
   const R = 42, C = 2 * Math.PI * R;
   const offset = C - (pct / 100) * C;
-  const badges = Array.isArray(data.badges) ? data.badges : [];
 
+  const badges = Array.isArray(data.badges) ? data.badges : [];
   const badgesHtml = badges.length ? `
+    <div class="grp">${ico('award')}Значки (${badges.length})</div>
     <div class="badges-grid">
       ${badges.slice(0, 12).map((b, i) => {
         const tier = b.tier || 'grey';
@@ -913,26 +931,23 @@ function renderLevel(data) {
   const html = `
     <div class="level-hero">
       <div class="level-circle">
-        <svg viewBox="0 0 100 100" width="96" height="96">
-          <defs>
-            <linearGradient id="lvlGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="var(--accent)"/>
-              <stop offset="100%" stop-color="var(--warning)"/>
-            </linearGradient>
-          </defs>
+        <svg viewBox="0 0 100 100" width="104" height="104">
+          <defs><linearGradient id="lvlGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="var(--ac)"/><stop offset="100%" stop-color="var(--ac2)"/>
+          </linearGradient></defs>
           <circle class="lc-bg" cx="50" cy="50" r="${R}"/>
           <circle class="lc-fg" cx="50" cy="50" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${offset}"/>
         </svg>
         <div class="level-circle-inner">
           <div class="level-circle-num">${lvl}</div>
-          <div class="level-circle-lbl">level</div>
+          <div class="level-circle-lbl">Уровень</div>
         </div>
       </div>
       <div class="level-meta">
         <div class="level-meta-title">Опыт</div>
         <div class="level-meta-bar"><div style="width:${pct}%"></div></div>
-        <div class="level-meta-xp"><b>${fmtNum(xp)}</b> / ${fmtNum(nextXp)} XP</div>
-        <div class="level-meta-sub">${badges.length} значков • ${pct}% до ${lvl + 1} ур.</div>
+        <div class="level-meta-xp"><b>${fmtNum(xpCurrent)}</b> / ${fmtNum(nextLevelTotal)} XP</div>
+        <div class="level-meta-sub">${xpNeeded > 0 ? `Осталось ${fmtNum(xpNeeded)} XP до ${lvl + 1} уровня` : `Всего ${fmtNum(xp)} XP`}</div>
       </div>
     </div>
     ${badgesHtml}`;
@@ -941,26 +956,22 @@ function renderLevel(data) {
   morphTo(content, html, () => {
     content.querySelectorAll('.badge-tile').forEach(tile => {
       tile.addEventListener('click', () => {
-        const idx = Number(tile.dataset.badgeIdx);
-        const b = badges[idx];
+        const b = badges[Number(tile.dataset.badgeIdx)];
         if (b) openBadgeModal(b);
       });
     });
   });
 }
 
+/* =============== Render: goals =============== */
 function renderGoals() {
   if (!currentProfile) return;
   const lvlTarget = 50, gamesTarget = 500, hoursTarget = 2000, achTarget = 5000;
-  const lvl = Number(currentProfile.level || 0);
-  const games = Number(currentProfile.total_games || 0);
-  const hours = Number(currentProfile.total_hours || 0);
-  const ach = Number(currentProfile.total_achievements || 0);
   const goals = [
-    {icon:'award', title:'Уровень Steam', hint:`Цель: ${lvlTarget} ур.`, cur:lvl, max:lvlTarget, unit:''},
-    {icon:'gamepad', title:'Библиотека', hint:`Цель: ${gamesTarget} игр`, cur:games, max:gamesTarget, unit:''},
-    {icon:'timer', title:'Время в играх', hint:`Цель: ${hoursTarget} ч`, cur:hours, max:hoursTarget, unit:' ч'},
-    {icon:'trophy', title:'Достижения', hint:`Цель: ${achTarget} шт.`, cur:ach, max:achTarget, unit:''},
+    {icon:'gauge',    title:'Уровень Steam', hint:`Цель: ${lvlTarget} ур.`, cur:Number(currentProfile.level||0), max:lvlTarget, unit:''},
+    {icon:'gamepad',  title:'Библиотека',    hint:`Цель: ${gamesTarget} игр`, cur:Number(currentProfile.total_games||0), max:gamesTarget, unit:''},
+    {icon:'clock',    title:'Время в играх', hint:`Цель: ${hoursTarget} ч`,  cur:Number(currentProfile.total_hours||0), max:hoursTarget, unit:' ч'},
+    {icon:'trophy',   title:'Достижения',    hint:`Цель: ${achTarget} шт.`,  cur:Number(currentProfile.total_achievements||0), max:achTarget, unit:''},
   ];
   const html = goals.map(g => {
     const pct = Math.min(100, Math.round((g.cur / g.max) * 100));
@@ -970,44 +981,42 @@ function renderGoals() {
         <div class="goal-title">${escapeHtml(g.title)}</div>
         <div class="goal-hint">${escapeHtml(g.hint)}</div>
         <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
-        <div class="goal-progress">${fmtNum(g.cur)}${g.unit} / ${fmtNum(g.max)}${g.unit} • ${pct}%</div>
+        <div class="goal-progress">${fmtNum(g.cur)}${g.unit} / ${fmtNum(g.max)}${g.unit} · ${pct}%</div>
       </div>
     </div>`;
   }).join('');
   morphTo(document.getElementById('goals-content'), html);
 }
 
+/* =============== Render: QR =============== */
 function renderQR(url) {
   if (!url) { morphTo(document.getElementById('qr-box'), emptyState('Нет ссылки','QR недоступен','lock')); return; }
   const qr = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + encodeURIComponent(url);
-  morphTo(document.getElementById('qr-box'), `<img src="${escapeHtml(qr)}" alt="QR" loading="lazy" onerror="document.getElementById('card-qr').classList.add('hidden')"><div class="qr-url">${escapeHtml(url)}</div>`);
+  morphTo(document.getElementById('qr-box'), `<img src="${escapeHtml(qr)}" alt="QR" loading="lazy"><div class="qr-url">${escapeHtml(url)}</div>`);
 }
 
-function emptyState(title, desc = '', icon = 'inbox') {
-  return `<div class="empty-state"><div class="es-ic">${ico(icon)}</div><div class="empty-state-title">${escapeHtml(title)}</div>${desc ? `<div class="empty-state-desc">${escapeHtml(desc)}</div>` : ''}</div>`;
-}
-
-function renderFriends(data) {
-  const friends = Array.isArray(data) ? data : (data.friends || []);
+/* =============== Render: friends list =============== */
+function renderFriends(list) {
+  const friends = Array.isArray(list) ? list : [];
   currentFriends = friends;
   const container = document.getElementById('friends-content');
   if (!friends.length) {
-    morphTo(container, emptyState('Список друзей скрыт','Профиль приватный или друзей нет','lock'));
+    morphTo(container, emptyState('Список друзей скрыт', 'Профиль приватный или друзей нет', 'lock'));
     return;
   }
   const playing = friends.filter(f => f.gameextrainfo);
-  const online = friends.filter(f => !f.gameextrainfo && f.personastate && f.personastate > 0);
-  const offline = friends.filter(f => !f.gameextrainfo && (!f.personastate || f.personastate === 0));
+  const online = friends.filter(f => !f.gameextrainfo && f.personastate > 0);
+  const offline = friends.filter(f => !f.gameextrainfo && !f.personastate);
 
   const rowHtml = (f) => {
-    const av = f.avatar || f.avatarmedium || '';
-    const game = f.gameextrainfo ? `<div class="friend-game" title="${escapeHtml(f.gameextrainfo)}">${escapeHtml(f.gameextrainfo)}</div>` : '';
-    const st = f.gameextrainfo ? 'st-play' : (f.personastate > 0 ? 'st-on' : 'st-off');
-    return `<div class="friend-row ${st}" data-steamid="${escapeHtml(f.steamid || '')}">
-      ${av ? `<img class="friend-avatar" data-fb="user" src="${escapeHtml(av)}" alt="" loading="lazy">` : `<div class="img-ph user friend-avatar">${ico('user')}</div>`}
+    const av = f.avatar || '';
+    const game = f.gameextrainfo ? `<div class="friend-game">${escapeHtml(f.gameextrainfo)}</div>` : '';
+    const stCls = f.gameextrainfo ? 'st-play' : (f.personastate > 0 ? 'st-on' : '');
+    return `<div class="friend-row ${stCls}" data-steamid="${escapeHtml(f.steamid || '')}">
+      ${av ? `<img class="friend-avatar" src="${escapeHtml(av)}" alt="" loading="lazy">` : '<div class="friend-avatar"></div>'}
       <div class="friend-name">${escapeHtml(f.personaname || '—')}</div>
       ${game}
-      <div class="friend-arrow">${ico('chevron-right')}</div>
+      <span class="friend-arrow">${ico('chevron-right')}</span>
     </div>`;
   };
 
@@ -1017,7 +1026,7 @@ function renderFriends(data) {
       <div class="friend-cat online"><div class="friend-cat-value">${online.length}</div><div class="friend-cat-label">Онлайн</div></div>
       <div class="friend-cat offline"><div class="friend-cat-value">${offline.length}</div><div class="friend-cat-label">Оффлайн</div></div>
     </div>
-    <div class="field">${ico('search')}<input type="text" class="friend-search" id="friend-search" placeholder="Поиск друга"></div>
+    <div class="field">${ico('search')}<input type="text" class="friend-search" id="friend-search" placeholder="Поиск друга..." autocomplete="off"></div>
     ${playing.length ? `<div class="friend-section-header playing"><div class="dot"></div>В игре (${playing.length})</div>${playing.map(rowHtml).join('')}` : ''}
     ${online.length ? `<div class="friend-section-header online"><div class="dot"></div>В сети (${online.length})</div>${online.map(rowHtml).join('')}` : ''}
     ${offline.length ? `<div class="friend-section-header offline"><div class="dot"></div>Не в сети (${offline.length})</div>${offline.map(rowHtml).join('')}` : ''}`;
@@ -1025,10 +1034,8 @@ function renderFriends(data) {
   morphTo(container, html, () => {
     container.querySelectorAll('.friend-row').forEach(row => {
       row.addEventListener('click', () => {
-        const sid = row.dataset.steamid;
-        if (!sid) return;
-        haptic('light'); soundClick();
-        pushProfile(sid);
+        const sid = row.dataset.steamid; if (!sid) return;
+        haptic('light'); soundClick(); pushProfile(sid);
       });
     });
     const searchEl = document.getElementById('friend-search');
@@ -1036,14 +1043,15 @@ function renderFriends(data) {
       searchEl.addEventListener('input', debounce(() => {
         const q = searchEl.value.trim().toLowerCase();
         container.querySelectorAll('.friend-row').forEach(r => {
-          const name = r.querySelector('.friend-name')?.textContent.toLowerCase() || '';
-          r.style.display = !q || name.includes(q) ? '' : 'none'; clearTimeout(window._fh); window._fh = setTimeout(() => hideEmptyFriendHeaders(container, q), 0);
+          const name = (r.querySelector('.friend-name')?.textContent || '').toLowerCase();
+          r.style.display = !q || name.includes(q) ? '' : 'none';
         });
       }, 150));
     }
   });
 }
 
+/* =============== Render: top games =============== */
 function renderTopGames() {
   const el = document.getElementById('top-games');
   const games = [...currentGames];
@@ -1053,44 +1061,42 @@ function renderTopGames() {
   else games.sort((a,b) => (b.playtime_forever||0) - (a.playtime_forever||0));
 
   const limit = gamesShowAll ? games.length : 10;
-  const html = games.slice(0, limit).map(g => {
-    const img = g.img_icon_url
-      ? `<img class="game-header-img" data-fb="game" src="${escapeHtml(g.img_icon_url)}" alt="" loading="lazy">`
-      : `<div class="img-ph game">${ico('gamepad')}</div>`;
-    return `<div class="game-row with-img">
-      ${img}
+  const html = games.slice(0, limit).map(g => `
+    <div class="game-row">
+      ${gameImg(g.img_icon_url, g.img_fallback)}
       <div class="game-name">${escapeHtml(g.name || '—')}</div>
-      <div class="game-hours">${hoursHTML(g.playtime_forever)}</div>
-    </div>`;
-  }).join('');
+      <div class="game-hours">${fmtHours(g.playtime_forever)}</div>
+    </div>`).join('');
 
   morphTo(el, html);
   const showAllBtn = document.getElementById('show-all-games');
   if (showAllBtn) {
     if (games.length > 10) {
       showAllBtn.classList.remove('hidden');
-      showAllBtn.innerHTML = gamesShowAll ? ico('chevron-up') + 'Скрыть' : `Показать все (${games.length})` + ico('chevron-down');
+      showAllBtn.textContent = gamesShowAll ? 'Скрыть' : `Показать все (${games.length})`;
     } else showAllBtn.classList.add('hidden');
   }
 }
 
+/* =============== Render: recent 2 weeks =============== */
 function renderRecent() {
-  const recent = currentGames.filter(g => (g.playtime_2weeks || 0) > 0)
+  const recent = currentGames.filter(g => (g.playtime_2weeks||0) > 0)
     .sort((a,b) => (b.playtime_2weeks||0) - (a.playtime_2weeks||0));
-  currentRecent = recent;
   const el = document.getElementById('recent-content');
   if (!recent.length) { morphTo(el, emptyState('Нет активности','За 2 недели не играл','inbox')); return; }
   const html = recent.map(g => `<div class="game-row">
     <div class="game-name">${escapeHtml(g.name || '—')}</div>
-    <div class="game-hours plus">+${hoursHTML(g.playtime_2weeks)}</div>
+    <div class="game-hours plus">+${fmtHours(g.playtime_2weeks)}</div>
   </div>`).join('');
   morphTo(el, html);
 }
 
+/* =============== Render: chart =============== */
 async function renderChart() {
   try { await loadChartJS(); }
   catch(e) {
-    morphTo(document.querySelector('#card-chart .chart-container'), emptyState('График недоступен','Не удалось загрузить Chart.js','lock'));
+    morphTo(document.querySelector('#card-chart .chart-container'),
+      emptyState('График недоступен','Не удалось загрузить Chart.js','lock'));
     return;
   }
   const canvas = document.getElementById('hours-chart');
@@ -1100,37 +1106,35 @@ async function renderChart() {
   const data = top.map(g => Math.round(g.playtime_forever || 0));
 
   if (window._hoursChart) { try { window._hoursChart.destroy(); } catch(e) {} window._hoursChart = null; }
-
-  const st = getComputedStyle(document.documentElement);
-  const ac = st.getPropertyValue('--accent').trim() || '#e94560';
-  const tx = st.getPropertyValue('--text-dim').trim() || '#a0a0b0';
+  const cc = chartColors();
 
   window._hoursChart = new Chart(canvas, {
     type: 'bar',
-    data: { labels, datasets: [{ label: 'Часы', data, backgroundColor: ac + 'B3', borderColor: ac, borderWidth: 1, borderRadius: 6 }] },
+    data: { labels, datasets: [{ label: 'Часы', data, backgroundColor: cc.a + 'B3', borderColor: cc.a, borderWidth: 1, borderRadius: 6 }] },
     options: {
       responsive: true, maintainAspectRatio: false,
       animation: { duration: 900 }, plugins: { legend: { display: false } },
       scales: {
-        y: { ticks: { color: tx, font:{size:10} }, grid: { color: 'rgba(160,160,176,0.15)' }, beginAtZero:true },
-        x: { ticks: { color: tx, font:{size:9}, maxRotation:45, minRotation:0 }, grid: { display:false } }
+        y: { ticks: { color: cc.t, font:{size:10} }, grid: { color: cc.g }, beginAtZero:true },
+        x: { ticks: { color: cc.t, font:{size:9}, maxRotation:45, minRotation:0 }, grid: { display:false } }
       }
     }
   });
 }
 
+/* =============== Render: common games =============== */
 async function findCommonGames(otherId) {
   if (!otherId || !currentProfile) return;
   const el = document.getElementById('common-content');
   morphTo(el, '<div class="skeleton"></div><div class="skeleton"></div>');
   try {
     const data = await callApi('/api/common', {steamid: currentProfile.steamid, other: otherId});
-    const common = Array.isArray(data) ? data : (data.common || []);
+    const common = data.common || [];
     if (!common.length) { morphTo(el, emptyState('Общих игр нет','','inbox')); return; }
     const html = `<div class="info-line">Общих игр: <b>${common.length}</b></div>` +
       common.slice(0, 30).map(g => `<div class="game-row">
         <div class="game-name">${escapeHtml(g.name||'—')}</div>
-        <div class="game-hours">${hoursHTML(g.playtime_forever)}</div>
+        <div class="game-hours">${fmtHours(g.playtime_forever)}</div>
       </div>`).join('');
     morphTo(el, html);
   } catch(e) {
@@ -1138,91 +1142,131 @@ async function findCommonGames(otherId) {
   }
 }
 
-function renderGenres(data) {
-  const genres = Array.isArray(data) ? data : (data.genres || []);
+/* =============== Render: genres =============== */
+function renderGenres(genres) {
   const el = document.getElementById('genres-content');
-  if (!genres.length) { morphTo(el, emptyState('Жанры не определены','','inbox')); return; }
-  const total = genres.reduce((s,g) => s + (g.count||0), 0) || 1;
-  const html = genres.slice(0, 12).map(g => {
-    const pct = Math.round(((g.count||0) / total) * 100);
+  const list = Array.isArray(genres) ? genres : [];
+  if (!list.length) { morphTo(el, emptyState('Жанры не определены','Нет данных от Steam Store','inbox')); return; }
+  const totalH = list.reduce((s,g) => s + (g.hours||0), 0) || 1;
+  const html = list.slice(0, 10).map(g => {
+    const pct = Math.round(((g.hours||0) / totalH) * 100);
     return `<div class="goal-row">
       <div class="goal-icon">${ico('layers')}</div>
       <div class="goal-content">
         <div class="goal-title">${escapeHtml(g.name||'—')}</div>
-        <div class="goal-hint">${g.count} игр • ${pct}%</div>
+        <div class="goal-hint">${g.count} игр · ${fmtHours(g.hours)}</div>
         <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
+        <div class="goal-progress">${pct}% от топ-жанров</div>
       </div>
     </div>`;
   }).join('');
   morphTo(el, html);
 }
 
-function renderProfileHistory(diff) {
+/* =============== Render: history diff =============== */
+function renderHistory(diff) {
   const el = document.getElementById('history-content');
-  if (!diff || !diff.items || !diff.items.length) {
-    morphTo(el, emptyState('Пока нет изменений','Данные появятся после второго визита','inbox'));
+  const items = diff?.items || [];
+  if (!items.length) {
+    morphTo(el, emptyState('Пока нет изменений','Данные появятся после следующего визита','history'));
     return;
   }
-  const html = diff.items.map(it => {
-    const sign = it.delta > 0 ? '+' : '';
-    const color = it.delta > 0 ? 'var(--success)' : (it.delta < 0 ? 'var(--danger)' : 'var(--text-muted)');
+  const html = items.map(it => {
+    let sign = '', color = 'var(--t2)';
+    if (it.kind === 'level' || it.kind === 'ach') {
+      sign = it.delta > 0 ? '+' : '';
+      color = it.delta > 0 ? 'var(--ok)' : 'var(--er)';
+      return `<div class="game-row">
+        <div class="game-name">${escapeHtml(it.label)}</div>
+        <div class="game-hours" style="color:${color}">${sign}${it.delta}${it.unit||''}</div>
+      </div>`;
+    }
+    if (it.kind === 'new_game') {
+      return `<div class="game-row">
+        <div class="game-name">${escapeHtml(it.label)}</div>
+        <div class="game-hours plus">новая · ${it.delta}${it.unit||''}</div>
+      </div>`;
+    }
+    // hours
     return `<div class="game-row">
       <div class="game-name">${escapeHtml(it.label)}</div>
-      <div class="game-hours" style="color:${color}">${sign}${it.delta}</div>
+      <div class="game-hours plus">+${it.delta}${it.unit||' ч'}</div>
     </div>`;
   }).join('');
   morphTo(el, html);
 }
 
-function renderFriendsTop(data) {
-  const list = Array.isArray(data) ? data : (data.friends || []);
+/* =============== Render: friends ranking =============== */
+function renderFriendsTop(list) {
   const el = document.getElementById('friends-top-content');
-  if (!list.length) { morphTo(el, emptyState('Нет данных','','inbox')); return; }
-  const html = list.slice(0, 15).map((f, i) => `<div class="game-row">
-    <div class="game-name">${i+1}. ${escapeHtml(f.personaname||'—')}</div>
-    <div class="game-hours">${fmtHours(f.playtime_forever || f.total_hours || 0)}</div>
-  </div>`).join('');
+  const arr = Array.isArray(list) ? list : [];
+  if (!arr.length) { morphTo(el, emptyState('Нет данных','Не удалось получить статистику друзей','lock')); return; }
+  const html = arr.slice(0, 15).map((f, i) => `
+    <div class="game-row">
+      <div class="game-name" style="display:flex;align-items:center;gap:10px">
+        ${f.avatar ? `<img class="friend-avatar" src="${escapeHtml(f.avatar)}" alt="" loading="lazy">` : ''}
+        <span>#${i+1} ${escapeHtml(f.personaname||'—')}</span>
+      </div>
+      <div class="game-hours">${fmtHours(f.total_hours||0)}</div>
+    </div>`).join('');
   morphTo(el, html);
 }
 
+/* =============== Render: inventory =============== */
 function renderInventory(data) {
-  const items = Array.isArray(data) ? data : (data.items || []);
   const el = document.getElementById('inventory-content');
+  const inv = data || {};
+  if (inv.status === 'private') { morphTo(el, emptyState('Инвентарь скрыт','Настройки приватности Steam','lock')); return; }
+  if (inv.status === 'error') { morphTo(el, emptyState('Ошибка загрузки','Steam не отдал инвентарь','alert')); return; }
+  const items = inv.items || [];
   if (!items.length) { morphTo(el, emptyState('Инвентарь пуст','CS2 предметы не найдены','inbox')); return; }
-  const total = data.total_value ?? items.reduce((s,i) => s + (i.price||0), 0);
-  const html = `<div class="profile-price" style="margin:0 0 12px">${ico('wallet')}<div>
-    <div class="pp-label">Стоимость инвентаря</div>
-    <div class="pp-value">${fmtPrice(total)}</div>
-  </div></div>` + items.slice(0, 25).map(it => `<div class="inv-row">
-    ${it.icon ? `<img class="inv-icon" data-fb="item" src="${escapeHtml(it.icon)}" alt="" loading="lazy">` : '<div class="inv-icon"></div>'}
-    <div class="inv-name">${escapeHtml(it.name||'—')}</div>
-    <div class="inv-price">${fmtPrice(it.price)}</div>
-  </div>`).join('');
+  const html = `<div class="info-line">Всего предметов: <b>${inv.total||items.length}</b></div>` +
+    items.map(it => `<div class="inv-row">
+      ${it.icon ? `<img class="inv-icon" src="${escapeHtml(it.icon)}" alt="" loading="lazy">` : `<div class="inv-icon img-ph">${ico('package')}</div>`}
+      <div class="inv-name">${escapeHtml(it.name||'—')}</div>
+      <div class="inv-price" style="color:${it.color||'var(--t2)'};font-size:12px;font-weight:600">${escapeHtml(it.rarity||'')}</div>
+    </div>`).join('');
   morphTo(el, html);
 }
 
+/* =============== Render: wishlist =============== */
 function renderWishlist(data) {
-  const items = Array.isArray(data) ? data : (data.items || []);
   const el = document.getElementById('wishlist-content');
+  const wl = data || {};
+  const items = wl.items || [];
   if (!items.length) { morphTo(el, emptyState('Wishlist пуст','','inbox')); return; }
-  const html = items.slice(0, 30).map(it => `<div class="wl-row">
+  const html = items.map(it => `<div class="wl-row">
+    ${it.header ? gameImg(it.header, it.header) : ''}
     <div class="wl-name">${escapeHtml(it.name||'—')}</div>
-    <div class="wl-price">${fmtPrice(it.price)}</div>
+    ${it.price ? `<div class="wl-price">${escapeHtml(it.price)}</div>` : ''}
   </div>`).join('');
   morphTo(el, html);
 }
 
+/* =============== Render: CS2 =============== */
 function renderCS2(data) {
   const el = document.getElementById('cs2-stats-content');
-  if (!data || !data.stats) { morphTo(el, emptyState('Нет статистики CS2','','inbox')); return; }
-  const s = data.stats;
+  const cs2 = data || {};
+  const stats = cs2.stats;
+  const hours = cs2.hours || 0;
+  if (!stats) {
+    if (hours > 0) {
+      morphTo(el, `<div class="game-row"><div class="game-name">Часов в CS2</div><div class="game-hours">${fmtHours(hours)}</div></div>` +
+        emptyState('Статистика CS2 скрыта','Настройки приватности Steam','lock'));
+    } else {
+      morphTo(el, emptyState('Нет статистики CS2','Аккаунт не играл или статистика закрыта','inbox'));
+    }
+    return;
+  }
   const rows = [
-    ['Убийств', s.kills], ['Смертей', s.deaths],
-    ['K/D', s.kd != null ? Number(s.kd).toFixed(2) : '—'],
-    ['Хедшотов %', s.hs_pct != null ? s.hs_pct + '%' : '—'],
-    ['Побед', s.wins], ['Матчей', s.matches],
-    ['Часов', s.hours != null ? fmtHours(s.hours) : '—'],
-    ['Рейтинг', s.rating || '—'],
+    ['Убийств', stats.kills],
+    ['Смертей', stats.deaths],
+    ['K/D', stats.kd],
+    ['Хедшотов %', stats.hs_pct + '%'],
+    ['Побед', stats.wins],
+    ['Матчей', stats.matches],
+    ['Раундов', stats.rounds],
+    ['Часов', fmtHours(hours)],
   ];
   const html = rows.map(([l,v]) => `<div class="game-row">
     <div class="game-name">${escapeHtml(l)}</div>
@@ -1231,51 +1275,110 @@ function renderCS2(data) {
   morphTo(el, html);
 }
 
-function renderRarity(data) {
+/* =============== Render: rarity =============== */
+function renderRarity(r) {
   const el = document.getElementById('rarity-content');
-  const list = Array.isArray(data) ? data : (data.games || []);
-  if (!list.length) { morphTo(el, emptyState('Нет данных','','inbox')); return; }
-  const html = list.slice(0, 20).map(g => {
-    const pct = Number(g.percent || 0);
-    return `<div class="rare-row">
-      <div class="rare-game">${escapeHtml(g.name||'—')}</div>
-      <div class="rare-percent">${pct.toFixed(1)}%</div>
+  const data = r || {common:0, rare:0, ultra_rare:0, total:0};
+  const total = data.total || 0;
+  if (!total) { morphTo(el, emptyState('Нет данных о редкости','Достижения не загружены','lock')); return; }
+  const rows = [
+    {icon:'check-circle', label:'Обычные (>50%)', count:data.common, color:'var(--ok)'},
+    {icon:'award',         label:'Редкие (10–50%)', count:data.rare, color:'var(--wn)'},
+    {icon:'flame',         label:'Ультра-редкие (<10%)', count:data.ultra_rare, color:'var(--er)'},
+  ];
+  const html = rows.map(r => {
+    const pct = Math.round((r.count / total) * 100);
+    return `<div class="goal-row">
+      <div class="goal-icon" style="color:${r.color}">${ico(r.icon)}</div>
+      <div class="goal-content">
+        <div class="goal-title">${escapeHtml(r.label)}</div>
+        <div class="goal-hint">${r.count} достижений</div>
+        <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
+        <div class="goal-progress">${pct}% от всех полученных</div>
+      </div>
     </div>`;
   }).join('');
   morphTo(el, html);
 }
 
-function renderPlats(data) {
-  const list = Array.isArray(data) ? data : (data.games || []);
-  const info = document.getElementById('plat-info');
+/* =============== Render: perfect games =============== */
+function renderPlats(list) {
   const el = document.getElementById('plats-list');
-  if (!list.length) {
+  const info = document.getElementById('plat-info');
+  const arr = Array.isArray(list) ? list : [];
+  if (!arr.length) {
     info.textContent = '';
-    morphTo(el, emptyState('Нет идеальных игр','','inbox'));
+    morphTo(el, emptyState('Нет идеальных игр','Ни одна игра не пройдена на 100%','inbox'));
     return;
   }
-  info.textContent = `Идеально пройдено: ${list.length} игр`;
-  const html = list.slice(0, 30).map(g => `<div class="game-row">
-    ${g.icon ? `<img class="game-header-img" data-fb="game" src="${escapeHtml(g.icon)}" alt="" loading="lazy">` : ''}
-    <div class="game-name">${escapeHtml(g.name||'—')}</div>
-    <div class="game-hours">${ico('trophy')}${g.achievements || g.total || 0}</div>
+  info.innerHTML = `Идеально пройдено: <b>${arr.length}</b> игр`;
+  const html = arr.slice(0, 30).map(g => `<div class="game-row">
+    ${gameImg(g.icon, g.fallback)}
+    <div class="game-name">${escapeHtml(g.name || 'App ' + g.appid)}</div>
+    <div class="game-hours">${g.achievements || 0} ачивок</div>
   </div>`).join('');
   morphTo(el, html);
 }
 
-function renderRare(data) {
-  const list = Array.isArray(data) ? data : (data.achievements || []);
+/* =============== Render: rare achievements =============== */
+function renderRare(list) {
   const el = document.getElementById('rare-list');
-  if (!list.length) { morphTo(el, emptyState('Нет редких ачивок','','inbox')); return; }
-  const html = list.slice(0, 30).map(a => {
-    const pct = Number(a.percent || 0);
-    return `<div class="rare-row">
-      <div class="rare-game">${escapeHtml(a.name || '—')}${a.game ? ' · ' + escapeHtml(a.game) : ''}</div>
-      <div class="rare-percent">${pct.toFixed(1)}%</div>
-    </div>`;
-  }).join('');
+  const arr = Array.isArray(list) ? list : [];
+  if (!arr.length) { morphTo(el, emptyState('Нет редких ачивок','Все полученные ачивки — обычные','inbox')); return; }
+  const html = arr.slice(0, 30).map(a => `<div class="rare-row">
+    <div class="rare-game">${escapeHtml(a.name || '—')}</div>
+    <div class="rare-percent">${Number(a.percent||0).toFixed(1)}%</div>
+  </div>`).join('');
   morphTo(el, html);
 }
+
+/* =============== Watch buttons =============== */
+function setWatchBtn(id, on) {
+  const b = document.getElementById(id);
+  if (!b) return;
+  b.classList.toggle('on', !!on);
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const st = b.querySelector('.st');
+  if (st) st.textContent = on ? 'Вкл' : 'Выкл';
+}
+function applyWatchingState(w) {
+  if (!w) return;
+  setWatchBtn('watch-vac-btn', w.vac);
+  setWatchBtn('watch-ach-btn', w.ach);
+  setWatchBtn('fw-online-btn', w.online);
+  setWatchBtn('fw-games-btn', w.games);
+  setWatchBtn('fw-ach-btn', w.ach);
+  const any = w.vac || w.ach || w.online || w.games;
+  const info = document.getElementById('watch-info');
+  if (info) info.textContent = any ? 'Уведомления включены — пришлём в Telegram' : '';
+}
+async function toggleWatch(field, btn) {
+  if (!currentProfile) return;
+  if (!tg?.initData) { showToast('Откройте через Telegram для уведомлений','warning',2500); return; }
+  const isOn = btn.classList.contains('on');
+  haptic('medium'); soundClick();
+  try {
+    const d = await callApi('/api/watch', {steamid: currentProfile.steamid, field, value: !isOn});
+    applyWatchingState(d.watching);
+    showToast(!isOn ? 'Уведомления включены' : 'Уведомления выключены', 'success', 1500);
+  } catch(e) {
+    if (e.code === 403) { showToast('Подпишитесь на канал @vibecoder_bots','error',3500); try { tg?.openTelegramLink('https://t.me/vibecoder_bots'); } catch(_) {} }
+    else showToast(e.message||'Ошибка', 'error');
+    soundError();
+  }
+}
+['watch-vac-btn','watch-ach-btn','fw-online-btn','fw-games-btn','fw-ach-btn'].forEach(id => {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const field = id === 'watch-vac-btn' ? 'vac'
+                : id === 'watch-ach-btn' ? 'ach'
+                : id === 'fw-online-btn' ? 'online'
+                : id === 'fw-games-btn' ? 'games'
+                : 'ach';
+    toggleWatch(field, btn);
+  });
+});
 
 /* =============== loadProfile / pushProfile =============== */
 async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
@@ -1283,7 +1386,7 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
   hideError();
   loadingEl.classList.remove('hidden');
   loadBtn.disabled = true;
-  setLoadBtn(true);
+  loadBtn.querySelector('span') && (loadBtn.querySelector('span').textContent = 'Загрузка...');
   resetLoadSteps(); setLoadStep('profile');
   document.getElementById('load-timer').classList.add('show');
   const startTime = Date.now();
@@ -1301,49 +1404,56 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
     currentLoadedId = data.profile.steamid;
     currentProfile = data.profile;
     currentGames = data.games || [];
-    currentAchievements = data.achievements || [];
     currentFriends = data.friends || [];
+    currentData = data;
+
+    // add level + achievements to profile for goals
+    currentProfile.level = data.level?.level || 0;
+    currentProfile.total_achievements = data.achievements?.total || 0;
 
     resultEl.classList.remove('hidden');
-    compareCard.classList.remove('hidden'); document.body.classList.add('has-result'); syncSearch();
+    document.body.classList.add('has-result');
+    tabbar.classList.add('visible');
+    document.getElementById('compare-card').classList.remove('hidden');
 
     renderProfile(currentProfile);
+    applyWatchingState(data.watching);
+
     setLoadStep('games');
+    renderTopGames();
+    renderRecent();
+    renderGenres(data.genres);
+
+    setLoadStep('ach');
     renderLevel(data.level || {});
     renderGoals();
     renderQR(currentProfile.profileurl);
-    renderFriends({friends: currentFriends});
-    renderTopGames();
-    renderRecent();
-    setLoadStep('ach');
-    renderGenres(data.genres || []);
+    renderFriends(currentFriends);
     renderProfileHistory(data.history_diff);
     renderFriendsTop(data.friends_top || []);
     renderInventory(data.inventory || {});
     renderWishlist(data.wishlist || {});
-    renderCS2(data.cs2);
-    renderRarity(data.rarity || []);
+    renderCS2(data.cs2 || {});
+    renderRarity(data.rarity);
     renderPlats(data.plats || []);
     renderRare(data.rare || []);
+
     setLoadStep('prices');
-    ensureChart();
+    renderChart().catch(e => console.warn('[chart]', e));
 
     topProgress.style.width = '100%';
     topProgress.classList.add('done');
-
     if (!skipHistory) addToHistory(currentLoadedId);
     safeStorage(() => localStorage.setItem('steam_last_id', currentLoadedId));
     if (scrollTop) setTimeout(() => window.scrollTo({top: 0, behavior: 'smooth'}), 200);
     showToast('Данные загружены', 'success', 1500);
     soundSuccess();
+    switchTab('profile');
   } catch(e) {
     console.error('[loadProfile]', e);
     if (e.code === 403) {
       showError('Подпишитесь на канал @vibecoder_bots чтобы пользоваться ботом');
-      setTimeout(() => {
-        try { tg?.openTelegramLink('https://t.me/vibecoder_bots'); }
-        catch(_) { window.open('https://t.me/vibecoder_bots', '_blank'); }
-      }, 600);
+      setTimeout(() => { try { tg?.openTelegramLink('https://t.me/vibecoder_bots'); } catch(_) { window.open('https://t.me/vibecoder_bots','_blank'); } }, 600);
     } else {
       showError(e.message || 'Ошибка загрузки');
     }
@@ -1354,20 +1464,16 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
     setTimeout(() => { topProgress.classList.remove('done'); topProgress.style.width = '0'; }, 600);
     loadingEl.classList.add('hidden');
     loadBtn.disabled = false;
-    setLoadBtn(false);
+    loadBtn.querySelector('span') && (loadBtn.querySelector('span').textContent = 'Показать статистику');
   }
 }
 
 function pushProfile(steamid) {
   if (!steamid) return;
   if (currentLoadedId && currentLoadedId !== steamid) profileStack.push(currentLoadedId);
-  if (currentProfile) {
-    _breadcrumbPath.push(currentProfile.personaname || currentLoadedId);
-    renderBreadcrumbs(_breadcrumbPath);
-  }
+  if (currentProfile) { _breadcrumbPath.push(currentProfile.personaname || currentLoadedId); renderBreadcrumbs(_breadcrumbPath); }
   input.value = steamid;
   backBtn.classList.add('visible');
-  setTab('profile');
   loadProfile(steamid, false, true);
 }
 
@@ -1382,10 +1488,16 @@ loadBtn.addEventListener('click', () => {
   if (!val) { showToast('Введите SteamID или ссылку', 'warning'); haptic('error'); return; }
   haptic('medium'); soundClick();
   profileStack.length = 0;
-  _breadcrumbPath = [];
-  renderBreadcrumbs([]);
+  _breadcrumbPath = []; renderBreadcrumbs([]);
   backBtn.classList.remove('visible');
   loadProfile(val, false, false);
+});
+
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadBtn.click(); } });
+
+document.getElementById('input-act').addEventListener('click', async () => {
+  haptic('light');
+  try { const t = await navigator.clipboard.readText(); if (t) input.value = t.trim(); } catch(e) { showToast('Нет доступа к буферу','warning'); }
 });
 
 favBtn.addEventListener('click', () => {
@@ -1393,13 +1505,8 @@ favBtn.addEventListener('click', () => {
   const favs = getFavorites();
   const id = currentProfile.steamid;
   const idx = favs.findIndex(x => x.id === id);
-  if (idx >= 0) {
-    favs.splice(idx, 1);
-    showToast('Удалено из избранного', 'info', 1500);
-  } else {
-    favs.push({id, name: currentProfile.personaname});
-    showToast('Добавлено в избранное', 'success', 1500);
-  }
+  if (idx >= 0) { favs.splice(idx, 1); showToast('Удалено из избранного', 'info', 1500); }
+  else { favs.push({id, name: currentProfile.personaname}); showToast('Добавлено в избранное', 'success', 1500); }
   safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(favs)));
   renderFavorites();
   haptic('medium'); soundClick();
@@ -1409,36 +1516,34 @@ backBtn.addEventListener('click', () => {
   if (profileStack.length === 0) return;
   haptic('medium'); soundClick();
   let prev = null;
-  while (profileStack.length > 0) {
-    const p = profileStack.pop();
-    if (p !== currentLoadedId) { prev = p; break; }
-  }
+  while (profileStack.length > 0) { const p = profileStack.pop(); if (p !== currentLoadedId) { prev = p; break; } }
   if (!prev) { backBtn.classList.remove('visible'); return; }
   backBtn.classList.toggle('visible', profileStack.length > 0);
-  _breadcrumbPath = _breadcrumbPath.slice(0, -1);
-  renderBreadcrumbs(_breadcrumbPath);
+  _breadcrumbPath = _breadcrumbPath.slice(0, -1); renderBreadcrumbs(_breadcrumbPath);
   input.value = prev;
   loadProfile(prev, true, true);
 });
 
-/* Games sort */
+/* Sort / show all */
 document.querySelectorAll('.filter-btn').forEach(btn => {
   btn.addEventListener('click', () => {
-    soundClick();
+    haptic('light'); soundClick();
     document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    gamesSortMode = btn.dataset.sort; hapticSel(); btn.parentElement.style.setProperty('--si', [...btn.parentElement.querySelectorAll('.filter-btn')].indexOf(btn));
+    gamesSortMode = btn.dataset.sort;
+    const seg = document.getElementById('seg');
+    const idx = ['hours','name','appid'].indexOf(gamesSortMode);
+    if (seg) seg.style.setProperty('--si', idx);
     renderTopGames();
   });
 });
-
 document.getElementById('show-all-games').addEventListener('click', () => {
   haptic('light'); soundClick();
   gamesShowAll = !gamesShowAll;
   renderTopGames();
 });
 
-/* Common games */
+/* Common */
 document.getElementById('common-btn').addEventListener('click', () => {
   const other = document.getElementById('common-id').value.trim();
   if (!other) { showToast('Введите SteamID друга', 'warning'); return; }
@@ -1450,8 +1555,7 @@ document.getElementById('common-btn').addEventListener('click', () => {
 document.getElementById('compare-btn').addEventListener('click', async () => {
   const ids = [currentProfile?.steamid || ''];
   ['compare-id2','compare-id3','compare-id4','compare-id5'].forEach(id => {
-    const v = document.getElementById(id).value.trim();
-    if (v) ids.push(v);
+    const v = document.getElementById(id).value.trim(); if (v) ids.push(v);
   });
   if (ids.length < 2) { showToast('Нужно минимум 2 профиля', 'warning'); return; }
   const el = document.getElementById('compare-content');
@@ -1464,12 +1568,12 @@ document.getElementById('compare-btn').addEventListener('click', async () => {
     const maxHours = Math.max(...profiles.map(p => p.total_hours || 0));
     el.innerHTML = `<div class="compare-grid">${profiles.map(p => `
       <div class="compare-card ${p.total_hours === maxHours && maxHours > 0 ? 'compare-winner' : ''}">
-        <img class="compare-avatar" data-fb="user" src="${escapeHtml(p.avatar || '')}" alt="" loading="lazy">
+        <img class="compare-avatar" src="${escapeHtml(p.avatar || '')}" alt="" loading="lazy">
         <div style="flex:1;min-width:0">
           <div class="compare-name">${escapeHtml(p.personaname || '—')}</div>
           <div class="compare-stat">${ico('gamepad')} Игр: <b>${p.total_games || 0}</b></div>
-          <div class="compare-stat">${ico('timer')} Часов: <b>${fmtHours(p.total_hours || 0)}</b></div>
-          <div class="compare-stat">${ico('award')} Уровень: <b>${p.level || 0}</b></div>
+          <div class="compare-stat">${ico('clock')} Часов: <b>${fmtHours(p.total_hours || 0)}</b></div>
+          <div class="compare-stat">${ico('gauge')} Уровень: <b>${p.level || 0}</b></div>
         </div>
       </div>`).join('')}</div>`;
   } catch(e) { el.innerHTML = `<div class="error">${escapeHtml(e.message)}</div>`; }
@@ -1488,9 +1592,7 @@ document.getElementById('share-btn').addEventListener('click', async () => {
   haptic('medium'); soundClick();
   const url = currentProfile.profileurl;
   const text = `${currentProfile.personaname} — Steam Stats\n${url}`;
-  if (navigator.share) {
-    try { await navigator.share({title: 'Steam Stats', text, url}); return; } catch(e) {}
-  }
+  if (navigator.share) { try { await navigator.share({title:'Steam Stats', text, url}); return; } catch(e) {} }
   const ok = await copyText(text);
   showToast(ok ? 'Ссылка скопирована' : 'Не удалось скопировать', ok ? 'success' : 'error');
 });
@@ -1499,8 +1601,7 @@ document.getElementById('share-btn').addEventListener('click', async () => {
 function downloadFile(content, name, type) {
   const blob = new Blob([content], {type});
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = name;
+  const a = document.createElement('a'); a.href = url; a.download = name;
   document.body.appendChild(a); a.click();
   setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 100);
 }
@@ -1513,24 +1614,15 @@ document.getElementById('export-csv').addEventListener('click', () => {
   showToast('CSV скачан', 'success');
 });
 document.getElementById('export-json').addEventListener('click', () => {
-  if (!currentProfile) { showToast('Нет данных', 'warning'); return; }
-  downloadFile(JSON.stringify({profile: currentProfile, games: currentGames}, null, 2), 'steam_stats.json', 'application/json');
+  if (!currentData) { showToast('Нет данных', 'warning'); return; }
+  downloadFile(JSON.stringify(currentData, null, 2), 'steam_stats.json', 'application/json');
   showToast('JSON скачан', 'success');
 });
 
-/* Watch buttons (stub) */
-['watch-vac-btn','watch-ach-btn','fw-online-btn','fw-games-btn','fw-ach-btn'].forEach(id => {
-  document.getElementById(id)?.addEventListener('click', () => {
-    haptic('light'); soundClick();
-    hapticSel(); const b = document.getElementById(id); b.classList.toggle('on'); const on = b.classList.contains('on'); b.setAttribute('aria-pressed', on); const s = b.querySelector('.st'); if (s) s.textContent = on ? 'Вкл' : 'Выкл'; showToast('Уведомления: в разработке', 'info', 2000);
-  });
-});
-
-/* =============== Collapse cards =============== */
+/* Collapse cards */
 const collapsedState = getCollapsed();
 document.querySelectorAll('.section-title').forEach(t => {
-  const card = t.parentElement;
-  const key = card.dataset.section;
+  const card = t.parentElement; const key = card.dataset.section;
   if (key && collapsedState[key]) card.classList.add('collapsed');
   t.addEventListener('click', () => {
     haptic('light'); soundClick();
@@ -1539,17 +1631,14 @@ document.querySelectorAll('.section-title').forEach(t => {
   });
 });
 
-/* =============== Pull-to-refresh =============== */
+/* Pull-to-refresh */
 let tsStart = 0, pulling = false;
 const pullIndicator = document.getElementById('pull-indicator');
 document.addEventListener('touchstart', e => { if (window.scrollY === 0) { tsStart = e.touches[0].clientY; pulling = true; } }, {passive:true});
 document.addEventListener('touchmove', e => {
   if (!pulling) return;
   const dy = e.touches[0].clientY - tsStart;
-  if (dy > 60 && window.scrollY === 0) {
-    pullIndicator.classList.add('active');
-    pullIndicator.querySelector('span').textContent = 'Отпусти для обновления';
-  }
+  if (dy > 60 && window.scrollY === 0) pullIndicator.classList.add('active');
 }, {passive:true});
 document.addEventListener('touchend', () => {
   if (pullIndicator.classList.contains('active')) {
@@ -1558,132 +1647,15 @@ document.addEventListener('touchend', () => {
     if (currentLoadedId) loadProfile(currentLoadedId, true, false);
   }
   pulling = false;
-  setTimeout(() => { if (!pullIndicator.classList.contains('active')) pullIndicator.querySelector('span').textContent = 'Потяни для обновления'; }, 500);
 }, {passive:true});
 
-/* =============== Boot =============== */
+/* Boot */
 const lastId = safeStorage(() => localStorage.getItem('steam_last_id'));
 if (lastId) input.value = lastId;
 renderHistory();
 renderFavorites();
-
-/* Show tabbar when result visible */
-const tabbarObserver = new MutationObserver(() => {
-  if (!resultEl.classList.contains('hidden')) tabbar.classList.add('visible');
-  else tabbar.classList.remove('visible');
-});
-tabbarObserver.observe(resultEl, {attributes: true, attributeFilter: ['class']});
-
-console.log('Steam Stats ready');
-
-/* =============== Redesign layer =============== */
-const TABS = ['profile', 'games', 'friends', 'ach', 'level'];
-let activeTab = 'profile'; const _scr = {};
-function syncSearch() { document.getElementById('search-screen').classList.toggle('hidden', !resultEl.classList.contains('hidden') && activeTab !== 'profile'); }
-function setTab(name, force) {
-  if (!TABS.includes(name)) return;
-  const same = name === activeTab;
-  if (!same) _scr[activeTab] = window.scrollY;
-  activeTab = name;
-  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.dataset.pane === name));
-  document.querySelectorAll('.tabbar-item').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  tabbar.style.setProperty('--ti', TABS.indexOf(name));
-  syncSearch();
-  if (same && !force) return;
-  window.scrollTo({top: same ? window.scrollY : (_scr[name] || 0), behavior: 'instant'});
-  if (name === 'games') ensureChart();
-  if (name === 'level') document.querySelectorAll('#card-level [data-count]').forEach(e => animateNumber(e, +e.dataset.count, e.dataset.unit || ''));
-}
-function ensureChart() { if (activeTab === 'games' && currentGames.length) renderChart().catch(e => console.warn('[chart]', e)); }
-function hideEmptyFriendHeaders(box, q) {
-  box.querySelectorAll('.friend-section-header').forEach(h => {
-    let n = h.nextElementSibling, any = false;
-    while (n && !n.classList.contains('friend-section-header')) { if (n.classList.contains('friend-row') && n.style.display !== 'none') any = true; n = n.nextElementSibling; }
-    h.style.display = (any || !q) ? '' : 'none';
-  });
-}
-document.querySelectorAll('.tabbar-item').forEach(item => item.addEventListener('click', () => {
-  hapticSel(); soundClick();
-  if (item.dataset.tab === activeTab) { window.scrollTo({top: 0, behavior: 'smooth'}); return; }
-  setTab(item.dataset.tab);
-}));
-/* broken images -> graphite placeholder */
-document.addEventListener('error', e => {
-  const im = e.target; if (!im || im.tagName !== 'IMG') return;
-  if (im.id === 'avatar') { if (im.getAttribute('src')) { im.classList.add('hidden-img'); document.getElementById('avatar-wrap').classList.remove('shimmer'); } return; }
-  const k = im.dataset.fb; if (!k) return;
-  const d = document.createElement('div');
-  d.className = 'img-ph ' + k + ' ' + (im.className || '');
-  d.innerHTML = ico(k === 'user' ? 'user' : k === 'item' ? 'package' : 'gamepad');
-  im.replaceWith(d);
-}, true);
-/* swipe between tabs */
-let swX = null, swY = 0, swIgnore = false;
-document.addEventListener('touchstart', e => { swX = e.touches[0].clientX; swY = e.touches[0].clientY; swIgnore = !!(e.target.closest && e.target.closest('.games-filter,.history-row,.fav-row,input,textarea,.modal-overlay,canvas,.theme-menu')); }, {passive:true});
-document.addEventListener('touchend', e => {
-  if (swX === null || swIgnore || resultEl.classList.contains('hidden')) { swX = null; return; }
-  const dx = e.changedTouches[0].clientX - swX, dy = e.changedTouches[0].clientY - swY; swX = null;
-  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
-  const i = TABS.indexOf(activeTab) + (dx < 0 ? 1 : -1);
-  if (i < 0 || i >= TABS.length) return;
-  hapticSel(); setTab(TABS[i]);
-}, {passive:true});
-/* input: paste / clear */
-const inputAct = document.getElementById('input-act');
-function syncInputAct() { inputAct.innerHTML = ico(input.value ? 'x' : 'paste'); inputAct.setAttribute('aria-label', input.value ? 'Очистить' : 'Вставить'); }
-input.addEventListener('input', syncInputAct); syncInputAct();
-inputAct.addEventListener('click', async () => {
-  haptic('light'); soundClick();
-  if (input.value) { input.value = ''; syncInputAct(); input.focus(); return; }
-  try { const t = await navigator.clipboard.readText(); if (t) { input.value = t.trim(); syncInputAct(); } else showToast('Буфер обмена пуст', 'info', 1500); }
-  catch(e) { showToast('Нет доступа к буферу обмена', 'warning', 2000); input.focus(); }
-});
-favBtn.addEventListener('click', () => favBtn.classList.toggle('fav-on', !!currentProfile && getFavorites().some(x => x.id === currentProfile.steamid)));
-/* level (ring + bar animate by CSS when the tab opens, counters via data-count) */
-function renderLevel(data) {
-  data = data || {};
-  const lvl = Number(data.level || 0), xp = Number(data.xp || 0), nextXp = Number(data.xp_needed || 0);
-  const pct = nextXp > 0 ? Math.min(100, Math.round((xp / nextXp) * 100)) : 0;
-  const R = 44, C = +(2 * Math.PI * R).toFixed(2), off = +(C - (pct / 100) * C).toFixed(2);
-  const badges = Array.isArray(data.badges) ? data.badges : [];
-  const badgesHtml = badges.length ? `<div class="badges-grid">${badges.slice(0, 12).map((b, i) => `<div class="badge-tile" data-tier="${b.tier || 'grey'}" data-badge-idx="${i}"><div class="badge-tile-lvl">${b.level || 1}</div>${b.icon ? `<img class="badge-tile-icon" data-fb="item" src="${escapeHtml(b.icon)}" alt="" loading="lazy">` : `<div class="badge-tile-noicon">${ico('award')}</div>`}<div class="badge-tile-name">${escapeHtml(b.title || '—')}</div></div>`).join('')}</div>` : '';
-  const xpLine = nextXp > 0 ? `<b data-count="${xp}">${fmtNum(xp)}</b> / ${fmtNum(nextXp)} XP` : 'Данные об опыте недоступны';
-  const html = `<div class="level-hero"><div class="level-circle"><svg viewBox="0 0 100 100"><defs><linearGradient id="lvlGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" style="stop-color:var(--ac)"/><stop offset="100%" style="stop-color:var(--ac2)"/></linearGradient></defs><circle class="lc-bg" cx="50" cy="50" r="${R}"/><circle class="lc-fg" cx="50" cy="50" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${off}" style="--C:${C}"/></svg><div class="level-circle-inner"><div class="level-circle-num" data-count="${lvl}">${lvl}</div><div class="level-circle-lbl">уровень</div></div></div><div class="level-meta"><div class="level-meta-title">Опыт</div><div class="level-meta-bar"><div style="width:${pct}%"></div></div><div class="level-meta-xp">${xpLine}</div><div class="level-meta-sub">${badges.length} значков · ${pct}% до ${lvl + 1} ур.</div></div></div>${badgesHtml}`;
-  const content = document.getElementById('level-content');
-  morphTo(content, html, () => {
-    content.querySelectorAll('.badge-tile').forEach(tile => tile.addEventListener('click', () => { const b = badges[Number(tile.dataset.badgeIdx)]; if (b) openBadgeModal(b); }));
-    if (activeTab === 'level') content.querySelectorAll('[data-count]').forEach(e => animateNumber(e, +e.dataset.count));
-  });
-}
-/* chart: vertical gradient bars growing from the baseline */
-async function renderChart() {
-  try { await loadChartJS(); }
-  catch(e) { morphTo(document.querySelector('#card-chart .chart-container'), emptyState('График недоступен', 'Не удалось загрузить Chart.js', 'lock')); return; }
-  const canvas = document.getElementById('hours-chart'); if (!canvas) return;
-  const top = [...currentGames].sort((a, b) => (b.playtime_forever || 0) - (a.playtime_forever || 0)).slice(0, 10);
-  const labels = top.map(g => (g.name || '').length > 20 ? g.name.slice(0, 18) + '…' : (g.name || ''));
-  const data = top.map(g => Math.round(g.playtime_forever || 0));
-  if (window._hoursChart) { try { window._hoursChart.destroy(); } catch(e) {} window._hoursChart = null; }
-  const cc = window._cc = chartColors();
-  const grad = ctx => { const a = ctx.chart.chartArea; if (!a) return window._cc.a; const g = ctx.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom); g.addColorStop(0, window._cc.a); g.addColorStop(1, `rgba(${window._cc.r},.15)`); return g; };
-  window._hoursChart = new Chart(canvas, {
-    type: 'bar',
-    data: { labels, datasets: [{ label: 'Часы', data, backgroundColor: grad, borderWidth: 0, borderRadius: {topLeft: 8, topRight: 8, bottomLeft: 0, bottomRight: 0}, borderSkipped: false, maxBarThickness: 34 }] },
-    options: {
-      responsive: true, maintainAspectRatio: false, animation: { duration: 1200, easing: 'easeOutQuart' },
-      plugins: { legend: { display: false }, tooltip: { backgroundColor: cc.p, borderColor: 'rgba(255,255,255,.12)', borderWidth: 1, titleColor: '#fff', bodyColor: cc.a, padding: 10, cornerRadius: 10, displayColors: false, callbacks: { label: c => c.parsed.y.toLocaleString('ru') + ' ч' } } },
-      scales: {
-        y: { beginAtZero: true, border: { display: false }, ticks: { color: cc.t, font: {size: 10} }, grid: { color: cc.g } },
-        x: { border: { display: false }, ticks: { color: cc.t, font: {size: 9}, maxRotation: 45, minRotation: 0 }, grid: { display: false } }
-      }
-    }
-  });
-}
-/* init */
-document.querySelectorAll('.pane').forEach(p => [...p.children].forEach((c, i) => c.style.setProperty('--i', i)));
-setTab('profile', true);
-setTimeout(() => { document.getElementById('splash')?.remove(); document.documentElement.classList.remove('booting'); }, 2800);
-
+setTimeout(() => document.documentElement.classList.remove('booting'), 1500);
+setTimeout(() => { const s = document.getElementById('splash'); if (s) s.remove(); }, 2200);
 </script>
 </body>
 </html>
