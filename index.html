@@ -397,17 +397,13 @@ function debounce(fn, ms = 300) { let t; return function(...a) { clearTimeout(t)
 
 /* =============== Clipboard =============== */
 async function copyText(text) {
-  try {
-    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
-  } catch(e) {}
+  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; } } catch(e) {}
   try {
     const ta = document.createElement('textarea');
     ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
     document.body.appendChild(ta); ta.focus(); ta.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch(e) {}
-    document.body.removeChild(ta);
-    return ok;
+    let ok = false; try { ok = document.execCommand('copy'); } catch(e) {}
+    document.body.removeChild(ta); return ok;
   } catch(e) { return false; }
 }
 
@@ -450,10 +446,7 @@ const THEME_ICONS = {dark:'moon', light:'sun', cyberpunk:'moon', matrix:'moon', 
 const THEME_BG = {dark:'#050608', light:'#EEF1F6', cyberpunk:'#07020F', matrix:'#020A04', ocean:'#030D1A', red:'#0A0304'};
 function updateTgHeader() {
   if (!tg) return;
-  try {
-    const bgc = THEME_BG[document.documentElement.getAttribute('data-theme')] || '#050608';
-    tg.setHeaderColor(bgc); tg.setBackgroundColor(bgc);
-  } catch(e) {}
+  try { const bgc = THEME_BG[document.documentElement.getAttribute('data-theme')] || '#050608'; tg.setHeaderColor(bgc); tg.setBackgroundColor(bgc); } catch(e) {}
 }
 function chartColors() {
   const st = getComputedStyle(document.documentElement);
@@ -495,8 +488,7 @@ if (SETTINGS.autoTheme) { applyAutoTheme(); _autoThemeTimer = setInterval(applyA
 function applyTgTheme() {
   if (!SETTINGS.tgTheme || !tg) return;
   const s = tg.colorScheme;
-  if (s === 'light') _applyTheme('light');
-  else if (s === 'dark') _applyTheme('dark');
+  if (s === 'light') _applyTheme('light'); else if (s === 'dark') _applyTheme('dark');
   document.querySelectorAll('.theme-menu-item').forEach(it => it.classList.remove('active'));
   const tgItem = document.querySelector('.theme-menu-item[data-theme="tg"]');
   if (tgItem) tgItem.classList.add('active');
@@ -504,7 +496,6 @@ function applyTgTheme() {
 if (tg?.onEvent) tg.onEvent('themeChanged', applyTgTheme);
 if (SETTINGS.tgTheme) applyTgTheme();
 
-/* =============== bindTap =============== */
 function bindTap(el, fn) {
   if (!el) return;
   el.addEventListener('click', function(e) {
@@ -517,10 +508,7 @@ function bindTap(el, fn) {
 const themeMenu = document.getElementById('theme-menu');
 const _themeBtn = document.getElementById('theme-picker');
 let _themeOpenedAt = 0;
-bindTap(_themeBtn, () => {
-  _themeOpenedAt = Date.now(); haptic('light'); soundClick();
-  themeMenu.classList.toggle('open');
-});
+bindTap(_themeBtn, () => { _themeOpenedAt = Date.now(); haptic('light'); soundClick(); themeMenu.classList.toggle('open'); });
 themeMenu.addEventListener('click', e => e.stopPropagation());
 document.addEventListener('click', (e) => {
   if (Date.now() - _themeOpenedAt < 300) return;
@@ -530,12 +518,8 @@ document.querySelectorAll('.theme-menu-item').forEach(item => {
   bindTap(item, () => {
     haptic('medium'); soundClick();
     const theme = item.dataset.theme;
-    if (theme === 'tg') {
-      SETTINGS.tgTheme = true; saveSettings(SETTINGS); refreshSettingsUI(); applyTgTheme();
-    } else {
-      SETTINGS.tgTheme = false; saveSettings(SETTINGS); refreshSettingsUI();
-      withViewTransition(() => applyTheme(theme));
-    }
+    if (theme === 'tg') { SETTINGS.tgTheme = true; saveSettings(SETTINGS); refreshSettingsUI(); applyTgTheme(); }
+    else { SETTINGS.tgTheme = false; saveSettings(SETTINGS); refreshSettingsUI(); withViewTransition(() => applyTheme(theme)); }
     themeMenu.classList.remove('open');
   });
 });
@@ -550,8 +534,7 @@ bindTap(document.getElementById('theme-toggle'), () => {
 /* =============== Settings modal =============== */
 const settingsModal = document.getElementById('settings-modal');
 bindTap(document.getElementById('settings-btn'), () => {
-  themeMenu.classList.remove('open'); haptic('light'); soundClick();
-  settingsModal.classList.add('open');
+  themeMenu.classList.remove('open'); haptic('light'); soundClick(); settingsModal.classList.add('open');
 });
 settingsModal.addEventListener('click', e => { if (e.target === settingsModal) settingsModal.classList.remove('open'); });
 function refreshSettingsUI() {
@@ -775,8 +758,7 @@ function setLoadStep(step) {
   document.querySelectorAll('.load-step').forEach(s => {
     const i = order.indexOf(s.dataset.step);
     s.classList.remove('active','done');
-    if (i < idx) s.classList.add('done');
-    else if (i === idx) s.classList.add('active');
+    if (i < idx) s.classList.add('done'); else if (i === idx) s.classList.add('active');
   });
 }
 function resetLoadSteps() { document.querySelectorAll('.load-step').forEach(s => s.classList.remove('active','done')); }
@@ -842,10 +824,7 @@ function renderProfile(p) {
   const wrap = document.getElementById('avatar-wrap');
   const url = p.avatarfull || p.avatarmedium || p.avatar;
   if (url) {
-    cachedImgSrc(url).then(src => {
-      av.src = src; av.classList.remove('hidden-img');
-      wrap.classList.remove('shimmer');
-    }).catch(() => wrap.classList.remove('shimmer'));
+    cachedImgSrc(url).then(src => { av.src = src; av.classList.remove('hidden-img'); wrap.classList.remove('shimmer'); }).catch(() => wrap.classList.remove('shimmer'));
   } else wrap.classList.remove('shimmer');
 
   document.getElementById('nickname').textContent = p.personaname || '—';
@@ -864,23 +843,12 @@ function renderProfile(p) {
   else ms.classList.add('hidden');
 
   const sr = document.getElementById('steamid-row');
-  if (p.steamid) {
-    document.getElementById('steamid-text').textContent = p.steamid;
-    sr.classList.remove('hidden');
-    sr.dataset.copyText = p.steamid;
-    attachLongPress(sr);
-  } else sr.classList.add('hidden');
+  if (p.steamid) { document.getElementById('steamid-text').textContent = p.steamid; sr.classList.remove('hidden'); sr.dataset.copyText = p.steamid; attachLongPress(sr); }
+  else sr.classList.add('hidden');
 
   const vac = document.getElementById('vac-badge');
-  if (p.vac_banned) {
-    vac.innerHTML = ico('shield-x') + ' VAC';
-    vac.className = 'vac-badge banned';
-    vac.style.display = '';
-  } else {
-    vac.innerHTML = ico('shield-check') + ' Без VAC';
-    vac.className = 'vac-badge clean';
-    vac.style.display = '';
-  }
+  if (p.vac_banned) { vac.innerHTML = ico('shield-x') + ' VAC'; vac.className = 'vac-badge banned'; vac.style.display = ''; }
+  else { vac.innerHTML = ico('shield-check') + ' Без VAC'; vac.className = 'vac-badge clean'; vac.style.display = ''; }
 
   const openBtn = document.getElementById('open-steam-btn');
   openBtn.href = p.profileurl || ('https://steamcommunity.com/profiles/' + (p.steamid || ''));
@@ -910,24 +878,19 @@ function renderLevel(data) {
   const pct = nextLevelTotal > 0 ? Math.min(100, Math.round((xpCurrent / nextLevelTotal) * 100)) : 0;
   const R = 42, C = 2 * Math.PI * R;
   const offset = C - (pct / 100) * C;
-
   const badges = Array.isArray(data.badges) ? data.badges : [];
   const badgesHtml = badges.length ? `
     <div class="grp">${ico('award')}Значки (${badges.length})</div>
     <div class="badges-grid">
       ${badges.slice(0, 12).map((b, i) => {
         const tier = b.tier || 'grey';
-        const iconHtml = b.icon
-          ? `<img class="badge-tile-icon" src="${escapeHtml(b.icon)}" alt="" loading="lazy">`
-          : `<div class="badge-tile-noicon">${ico('award')}</div>`;
+        const iconHtml = b.icon ? `<img class="badge-tile-icon" src="${escapeHtml(b.icon)}" alt="" loading="lazy">` : `<div class="badge-tile-noicon">${ico('award')}</div>`;
         return `<div class="badge-tile" data-tier="${tier}" data-badge-idx="${i}">
-          <div class="badge-tile-lvl">${b.level || 1}</div>
-          ${iconHtml}
+          <div class="badge-tile-lvl">${b.level || 1}</div>${iconHtml}
           <div class="badge-tile-name">${escapeHtml(b.title || '—')}</div>
         </div>`;
       }).join('')}
     </div>` : '';
-
   const html = `
     <div class="level-hero">
       <div class="level-circle">
@@ -939,8 +902,7 @@ function renderLevel(data) {
           <circle class="lc-fg" cx="50" cy="50" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${offset}"/>
         </svg>
         <div class="level-circle-inner">
-          <div class="level-circle-num">${lvl}</div>
-          <div class="level-circle-lbl">Уровень</div>
+          <div class="level-circle-num">${lvl}</div><div class="level-circle-lbl">Уровень</div>
         </div>
       </div>
       <div class="level-meta">
@@ -949,16 +911,11 @@ function renderLevel(data) {
         <div class="level-meta-xp"><b>${fmtNum(xpCurrent)}</b> / ${fmtNum(nextLevelTotal)} XP</div>
         <div class="level-meta-sub">${xpNeeded > 0 ? `Осталось ${fmtNum(xpNeeded)} XP до ${lvl + 1} уровня` : `Всего ${fmtNum(xp)} XP`}</div>
       </div>
-    </div>
-    ${badgesHtml}`;
-
+    </div>${badgesHtml}`;
   const content = document.getElementById('level-content');
   morphTo(content, html, () => {
     content.querySelectorAll('.badge-tile').forEach(tile => {
-      tile.addEventListener('click', () => {
-        const b = badges[Number(tile.dataset.badgeIdx)];
-        if (b) openBadgeModal(b);
-      });
+      tile.addEventListener('click', () => { const b = badges[Number(tile.dataset.badgeIdx)]; if (b) openBadgeModal(b); });
     });
   });
 }
@@ -1000,14 +957,10 @@ function renderFriends(list) {
   const friends = Array.isArray(list) ? list : [];
   currentFriends = friends;
   const container = document.getElementById('friends-content');
-  if (!friends.length) {
-    morphTo(container, emptyState('Список друзей скрыт', 'Профиль приватный или друзей нет', 'lock'));
-    return;
-  }
+  if (!friends.length) { morphTo(container, emptyState('Список друзей скрыт', 'Профиль приватный или друзей нет', 'lock')); return; }
   const playing = friends.filter(f => f.gameextrainfo);
   const online = friends.filter(f => !f.gameextrainfo && f.personastate > 0);
   const offline = friends.filter(f => !f.gameextrainfo && !f.personastate);
-
   const rowHtml = (f) => {
     const av = f.avatar || '';
     const game = f.gameextrainfo ? `<div class="friend-game">${escapeHtml(f.gameextrainfo)}</div>` : '';
@@ -1015,11 +968,9 @@ function renderFriends(list) {
     return `<div class="friend-row ${stCls}" data-steamid="${escapeHtml(f.steamid || '')}">
       ${av ? `<img class="friend-avatar" src="${escapeHtml(av)}" alt="" loading="lazy">` : '<div class="friend-avatar"></div>'}
       <div class="friend-name">${escapeHtml(f.personaname || '—')}</div>
-      ${game}
-      <span class="friend-arrow">${ico('chevron-right')}</span>
+      ${game}<span class="friend-arrow">${ico('chevron-right')}</span>
     </div>`;
   };
-
   const html = `
     <div class="friend-categories">
       <div class="friend-cat playing"><div class="friend-cat-value">${playing.length}</div><div class="friend-cat-label">В игре</div></div>
@@ -1030,13 +981,9 @@ function renderFriends(list) {
     ${playing.length ? `<div class="friend-section-header playing"><div class="dot"></div>В игре (${playing.length})</div>${playing.map(rowHtml).join('')}` : ''}
     ${online.length ? `<div class="friend-section-header online"><div class="dot"></div>В сети (${online.length})</div>${online.map(rowHtml).join('')}` : ''}
     ${offline.length ? `<div class="friend-section-header offline"><div class="dot"></div>Не в сети (${offline.length})</div>${offline.map(rowHtml).join('')}` : ''}`;
-
   morphTo(container, html, () => {
     container.querySelectorAll('.friend-row').forEach(row => {
-      row.addEventListener('click', () => {
-        const sid = row.dataset.steamid; if (!sid) return;
-        haptic('light'); soundClick(); pushProfile(sid);
-      });
+      row.addEventListener('click', () => { const sid = row.dataset.steamid; if (!sid) return; haptic('light'); soundClick(); pushProfile(sid); });
     });
     const searchEl = document.getElementById('friend-search');
     if (searchEl) {
@@ -1059,7 +1006,6 @@ function renderTopGames() {
   if (gamesSortMode === 'name') games.sort((a,b) => (a.name||'').localeCompare(b.name||''));
   else if (gamesSortMode === 'appid') games.sort((a,b) => (b.appid||0) - (a.appid||0));
   else games.sort((a,b) => (b.playtime_forever||0) - (a.playtime_forever||0));
-
   const limit = gamesShowAll ? games.length : 10;
   const html = games.slice(0, limit).map(g => `
     <div class="game-row">
@@ -1067,18 +1013,15 @@ function renderTopGames() {
       <div class="game-name">${escapeHtml(g.name || '—')}</div>
       <div class="game-hours">${fmtHours(g.playtime_forever)}</div>
     </div>`).join('');
-
   morphTo(el, html);
   const showAllBtn = document.getElementById('show-all-games');
   if (showAllBtn) {
-    if (games.length > 10) {
-      showAllBtn.classList.remove('hidden');
-      showAllBtn.textContent = gamesShowAll ? 'Скрыть' : `Показать все (${games.length})`;
-    } else showAllBtn.classList.add('hidden');
+    if (games.length > 10) { showAllBtn.classList.remove('hidden'); showAllBtn.textContent = gamesShowAll ? 'Скрыть' : `Показать все (${games.length})`; }
+    else showAllBtn.classList.add('hidden');
   }
 }
 
-/* =============== Render: recent 2 weeks =============== */
+/* =============== Render: recent =============== */
 function renderRecent() {
   const recent = currentGames.filter(g => (g.playtime_2weeks||0) > 0)
     .sort((a,b) => (b.playtime_2weeks||0) - (a.playtime_2weeks||0));
@@ -1094,31 +1037,19 @@ function renderRecent() {
 /* =============== Render: chart =============== */
 async function renderChart() {
   try { await loadChartJS(); }
-  catch(e) {
-    morphTo(document.querySelector('#card-chart .chart-container'),
-      emptyState('График недоступен','Не удалось загрузить Chart.js','lock'));
-    return;
-  }
-  const canvas = document.getElementById('hours-chart');
-  if (!canvas) return;
+  catch(e) { morphTo(document.querySelector('#card-chart .chart-container'), emptyState('График недоступен','Не удалось загрузить Chart.js','lock')); return; }
+  const canvas = document.getElementById('hours-chart'); if (!canvas) return;
   const top = [...currentGames].sort((a,b) => (b.playtime_forever||0) - (a.playtime_forever||0)).slice(0, 10);
   const labels = top.map(g => (g.name||'').length > 20 ? g.name.slice(0,18)+'…' : (g.name||''));
   const data = top.map(g => Math.round(g.playtime_forever || 0));
-
   if (window._hoursChart) { try { window._hoursChart.destroy(); } catch(e) {} window._hoursChart = null; }
   const cc = chartColors();
-
   window._hoursChart = new Chart(canvas, {
     type: 'bar',
     data: { labels, datasets: [{ label: 'Часы', data, backgroundColor: cc.a + 'B3', borderColor: cc.a, borderWidth: 1, borderRadius: 6 }] },
-    options: {
-      responsive: true, maintainAspectRatio: false,
-      animation: { duration: 900 }, plugins: { legend: { display: false } },
-      scales: {
-        y: { ticks: { color: cc.t, font:{size:10} }, grid: { color: cc.g }, beginAtZero:true },
-        x: { ticks: { color: cc.t, font:{size:9}, maxRotation:45, minRotation:0 }, grid: { display:false } }
-      }
-    }
+    options: { responsive: true, maintainAspectRatio: false, animation: { duration: 900 }, plugins: { legend: { display: false } },
+      scales: { y: { ticks: { color: cc.t, font:{size:10} }, grid: { color: cc.g }, beginAtZero:true },
+                x: { ticks: { color: cc.t, font:{size:9}, maxRotation:45, minRotation:0 }, grid: { display:false } } } }
   });
 }
 
@@ -1137,9 +1068,7 @@ async function findCommonGames(otherId) {
         <div class="game-hours">${fmtHours(g.playtime_forever)}</div>
       </div>`).join('');
     morphTo(el, html);
-  } catch(e) {
-    morphTo(el, `<div class="error">${escapeHtml(e.message)}</div>`);
-  }
+  } catch(e) { morphTo(el, `<div class="error">${escapeHtml(e.message)}</div>`); }
 }
 
 /* =============== Render: genres =============== */
@@ -1163,33 +1092,20 @@ function renderGenres(genres) {
   morphTo(el, html);
 }
 
-/* =============== Render: profile changes diff =============== */
+/* =============== Render: profile changes =============== */
 function renderProfileHistory(diff) {
   const el = document.getElementById('history-content');
   const items = diff?.items || [];
-  if (!items.length) {
-    morphTo(el, emptyState('Пока нет изменений','Данные появятся после следующего визита','history'));
-    return;
-  }
+  if (!items.length) { morphTo(el, emptyState('Пока нет изменений','Данные появятся после следующего визита','history')); return; }
   const html = items.map(it => {
     if (it.kind === 'level' || it.kind === 'ach') {
-      const sign = it.delta > 0 ? '+' : '';
-      const color = it.delta > 0 ? 'var(--ok)' : 'var(--er)';
-      return `<div class="game-row">
-        <div class="game-name">${escapeHtml(it.label)}</div>
-        <div class="game-hours" style="color:${color}">${sign}${it.delta}${it.unit||''}</div>
-      </div>`;
+      const sign = it.delta > 0 ? '+' : ''; const color = it.delta > 0 ? 'var(--ok)' : 'var(--er)';
+      return `<div class="game-row"><div class="game-name">${escapeHtml(it.label)}</div><div class="game-hours" style="color:${color}">${sign}${it.delta}${it.unit||''}</div></div>`;
     }
     if (it.kind === 'new_game') {
-      return `<div class="game-row">
-        <div class="game-name">${escapeHtml(it.label)}</div>
-        <div class="game-hours plus">новая · ${it.delta}${it.unit||''}</div>
-      </div>`;
+      return `<div class="game-row"><div class="game-name">${escapeHtml(it.label)}</div><div class="game-hours plus">новая · ${it.delta}${it.unit||''}</div></div>`;
     }
-    return `<div class="game-row">
-      <div class="game-name">${escapeHtml(it.label)}</div>
-      <div class="game-hours plus">+${it.delta}${it.unit||' ч'}</div>
-    </div>`;
+    return `<div class="game-row"><div class="game-name">${escapeHtml(it.label)}</div><div class="game-hours plus">+${it.delta}${it.unit||' ч'}</div></div>`;
   }).join('');
   morphTo(el, html);
 }
@@ -1215,6 +1131,7 @@ function renderInventory(data) {
   const el = document.getElementById('inventory-content');
   const inv = data || {};
   if (inv.status === 'private') { morphTo(el, emptyState('Инвентарь скрыт','Настройки приватности Steam','lock')); return; }
+  if (inv.status === 'rate_limited') { morphTo(el, emptyState('Слишком много запросов','Steam притормозил — попробуйте через минуту','alert')); return; }
   if (inv.status === 'error') { morphTo(el, emptyState('Ошибка загрузки','Steam не отдал инвентарь','alert')); return; }
   const items = inv.items || [];
   if (!items.length) { morphTo(el, emptyState('Инвентарь пуст','CS2 предметы не найдены','inbox')); return; }
@@ -1257,14 +1174,9 @@ function renderCS2(data) {
     return;
   }
   const rows = [
-    ['Убийств', stats.kills],
-    ['Смертей', stats.deaths],
-    ['K/D', stats.kd],
-    ['Хедшотов %', stats.hs_pct + '%'],
-    ['Побед', stats.wins],
-    ['Матчей', stats.matches],
-    ['Раундов', stats.rounds],
-    ['Часов', fmtHours(hours)],
+    ['Убийств', stats.kills], ['Смертей', stats.deaths], ['K/D', stats.kd],
+    ['Хедшотов %', stats.hs_pct + '%'], ['Побед', stats.wins], ['Матчей', stats.matches],
+    ['Раундов', stats.rounds], ['Часов', fmtHours(hours)],
   ];
   const html = rows.map(([l,v]) => `<div class="game-row">
     <div class="game-name">${escapeHtml(l)}</div>
@@ -1284,13 +1196,13 @@ function renderRarity(r) {
     {icon:'award',         label:'Редкие (10–50%)', count:data.rare, color:'var(--wn)'},
     {icon:'flame',         label:'Ультра-редкие (<10%)', count:data.ultra_rare, color:'var(--er)'},
   ];
-  const html = rows.map(r => {
-    const pct = Math.round((r.count / total) * 100);
+  const html = rows.map(row => {
+    const pct = Math.round((row.count / total) * 100);
     return `<div class="goal-row">
-      <div class="goal-icon" style="color:${r.color}">${ico(r.icon)}</div>
+      <div class="goal-icon" style="color:${row.color}">${ico(row.icon)}</div>
       <div class="goal-content">
-        <div class="goal-title">${escapeHtml(r.label)}</div>
-        <div class="goal-hint">${r.count} достижений</div>
+        <div class="goal-title">${escapeHtml(row.label)}</div>
+        <div class="goal-hint">${row.count} достижений</div>
         <div class="goal-bar"><div class="goal-bar-fill" style="width:${pct}%"></div></div>
         <div class="goal-progress">${pct}% от всех полученных</div>
       </div>
@@ -1304,27 +1216,29 @@ function renderPlats(list) {
   const el = document.getElementById('plats-list');
   const info = document.getElementById('plat-info');
   const arr = Array.isArray(list) ? list : [];
-  if (!arr.length) {
-    info.textContent = '';
-    morphTo(el, emptyState('Нет идеальных игр','Ни одна игра не пройдена на 100%','inbox'));
-    return;
-  }
+  if (!arr.length) { info.textContent = ''; morphTo(el, emptyState('Нет идеальных игр','Ни одна игра не пройдена на 100%','inbox')); return; }
   info.innerHTML = `Идеально пройдено: <b>${arr.length}</b> игр`;
   const html = arr.slice(0, 30).map(g => `<div class="game-row">
     ${gameImg(g.icon, g.fallback)}
-    <div class="game-name">${escapeHtml(g.name || 'App ' + g.appid)}</div>
+    <div class="game-name">${escapeHtml(g.name || ('App ' + g.appid))}</div>
     <div class="game-hours">${g.achievements || 0} ачивок</div>
   </div>`).join('');
   morphTo(el, html);
 }
 
-/* =============== Render: rare achievements =============== */
+/* =============== Render: rare achievements (icons + game name) =============== */
 function renderRare(list) {
   const el = document.getElementById('rare-list');
   const arr = Array.isArray(list) ? list : [];
   if (!arr.length) { morphTo(el, emptyState('Нет редких ачивок','Все полученные ачивки — обычные','inbox')); return; }
-  const html = arr.slice(0, 30).map(a => `<div class="rare-row">
-    <div class="rare-game">${escapeHtml(a.name || '—')}</div>
+  const html = arr.slice(0, 30).map(a => `<div class="rare-row" style="gap:10px;align-items:center">
+    ${a.icon
+      ? `<img src="${escapeHtml(a.icon)}" alt="" loading="lazy" style="width:30px;height:30px;object-fit:contain;flex:none;border-radius:6px;background:var(--ph)">`
+      : `<div style="width:30px;height:30px;flex:none;border-radius:6px;background:var(--ph);display:grid;place-items:center;color:var(--t3)">${ico('award')}</div>`}
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px">
+      <span style="font-weight:600;font-size:13.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">${escapeHtml(a.name || '—')}</span>
+      ${a.game ? `<span style="font-size:11px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(a.game)}</span>` : ''}
+    </div>
     <div class="rare-percent">${Number(a.percent||0).toFixed(1)}%</div>
   </div>`).join('');
   morphTo(el, html);
@@ -1332,20 +1246,15 @@ function renderRare(list) {
 
 /* =============== Watch buttons =============== */
 function setWatchBtn(id, on) {
-  const b = document.getElementById(id);
-  if (!b) return;
+  const b = document.getElementById(id); if (!b) return;
   b.classList.toggle('on', !!on);
   b.setAttribute('aria-pressed', on ? 'true' : 'false');
-  const st = b.querySelector('.st');
-  if (st) st.textContent = on ? 'Вкл' : 'Выкл';
+  const st = b.querySelector('.st'); if (st) st.textContent = on ? 'Вкл' : 'Выкл';
 }
 function applyWatchingState(w) {
   if (!w) return;
-  setWatchBtn('watch-vac-btn', w.vac);
-  setWatchBtn('watch-ach-btn', w.ach);
-  setWatchBtn('fw-online-btn', w.online);
-  setWatchBtn('fw-games-btn', w.games);
-  setWatchBtn('fw-ach-btn', w.ach);
+  setWatchBtn('watch-vac-btn', w.vac); setWatchBtn('watch-ach-btn', w.ach);
+  setWatchBtn('fw-online-btn', w.online); setWatchBtn('fw-games-btn', w.games); setWatchBtn('fw-ach-btn', w.ach);
   const any = w.vac || w.ach || w.online || w.games;
   const info = document.getElementById('watch-info');
   if (info) info.textContent = any ? 'Уведомления включены — пришлём в Telegram' : '';
@@ -1366,14 +1275,9 @@ async function toggleWatch(field, btn) {
   }
 }
 ['watch-vac-btn','watch-ach-btn','fw-online-btn','fw-games-btn','fw-ach-btn'].forEach(id => {
-  const btn = document.getElementById(id);
-  if (!btn) return;
+  const btn = document.getElementById(id); if (!btn) return;
   btn.addEventListener('click', () => {
-    const field = id === 'watch-vac-btn' ? 'vac'
-                : id === 'watch-ach-btn' ? 'ach'
-                : id === 'fw-online-btn' ? 'online'
-                : id === 'fw-games-btn' ? 'games'
-                : 'ach';
+    const field = id === 'watch-vac-btn' ? 'vac' : id === 'watch-ach-btn' ? 'ach' : id === 'fw-online-btn' ? 'online' : id === 'fw-games-btn' ? 'games' : 'ach';
     toggleWatch(field, btn);
   });
 });
@@ -1384,8 +1288,7 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
   hideError();
   loadingEl.classList.remove('hidden');
   loadBtn.disabled = true;
-  const lbSpan = loadBtn.querySelector('span');
-  if (lbSpan) lbSpan.textContent = 'Загрузка...';
+  const lbSpan = loadBtn.querySelector('span'); if (lbSpan) lbSpan.textContent = 'Загрузка...';
   resetLoadSteps(); setLoadStep('profile');
   document.getElementById('load-timer').classList.add('show');
   const startTime = Date.now();
@@ -1393,19 +1296,16 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
     const sec = Math.floor((Date.now() - startTime) / 1000);
     document.getElementById('load-timer-time').textContent = Math.floor(sec/60) + ':' + String(sec%60).padStart(2,'0');
   }, 1000);
-  topProgress.classList.remove('done');
-  topProgress.style.width = '20%';
+  topProgress.classList.remove('done'); topProgress.style.width = '20%';
 
   try {
     const data = await callApi('/api/steam', {steamid});
     topProgress.style.width = '65%';
-
     currentLoadedId = data.profile.steamid;
     currentProfile = data.profile;
     currentGames = data.games || [];
     currentFriends = data.friends || [];
     currentData = data;
-
     currentProfile.level = data.level?.level || 0;
     currentProfile.total_achievements = data.achievements?.total || 0;
 
@@ -1418,9 +1318,7 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
     applyWatchingState(data.watching);
 
     setLoadStep('games');
-    renderTopGames();
-    renderRecent();
-    renderGenres(data.genres);
+    renderTopGames(); renderRecent(); renderGenres(data.genres);
 
     setLoadStep('ach');
     renderLevel(data.level || {});
@@ -1439,22 +1337,18 @@ async function loadProfile(steamid, skipHistory = false, scrollTop = false) {
     setLoadStep('prices');
     renderChart().catch(e => console.warn('[chart]', e));
 
-    topProgress.style.width = '100%';
-    topProgress.classList.add('done');
+    topProgress.style.width = '100%'; topProgress.classList.add('done');
     if (!skipHistory) addToHistory(currentLoadedId);
     safeStorage(() => localStorage.setItem('steam_last_id', currentLoadedId));
     if (scrollTop) setTimeout(() => window.scrollTo({top: 0, behavior: 'smooth'}), 200);
-    showToast('Данные загружены', 'success', 1500);
-    soundSuccess();
+    showToast('Данные загружены', 'success', 1500); soundSuccess();
     switchTab('profile');
   } catch(e) {
     console.error('[loadProfile]', e);
     if (e.code === 403) {
       showError('Подпишитесь на канал @vibecoder_bots чтобы пользоваться ботом');
       setTimeout(() => { try { tg?.openTelegramLink('https://t.me/vibecoder_bots'); } catch(_) { window.open('https://t.me/vibecoder_bots','_blank'); } }, 600);
-    } else {
-      showError(e.message || 'Ошибка загрузки');
-    }
+    } else showError(e.message || 'Ошибка загрузки');
     soundError();
   } finally {
     clearInterval(timerInt);
@@ -1470,46 +1364,34 @@ function pushProfile(steamid) {
   if (!steamid) return;
   if (currentLoadedId && currentLoadedId !== steamid) profileStack.push(currentLoadedId);
   if (currentProfile) { _breadcrumbPath.push(currentProfile.personaname || currentLoadedId); renderBreadcrumbs(_breadcrumbPath); }
-  input.value = steamid;
-  backBtn.classList.add('visible');
-  loadProfile(steamid, false, true);
+  input.value = steamid; backBtn.classList.add('visible'); loadProfile(steamid, false, true);
 }
 
-function triggerLoad() {
-  if (loadBtn.disabled) { showToast('Подождите, идёт загрузка', 'warning', 1500); return; }
-  loadBtn.click();
-}
+function triggerLoad() { if (loadBtn.disabled) { showToast('Подождите, идёт загрузка', 'warning', 1500); return; } loadBtn.click(); }
 
 /* =============== Handlers =============== */
 loadBtn.addEventListener('click', () => {
   const val = input.value.trim();
   if (!val) { showToast('Введите SteamID или ссылку', 'warning'); haptic('error'); return; }
   haptic('medium'); soundClick();
-  profileStack.length = 0;
-  _breadcrumbPath = []; renderBreadcrumbs([]);
+  profileStack.length = 0; _breadcrumbPath = []; renderBreadcrumbs([]);
   backBtn.classList.remove('visible');
   loadProfile(val, false, false);
 });
-
 input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadBtn.click(); } });
-
 document.getElementById('input-act').addEventListener('click', async () => {
   haptic('light');
   try { const t = await navigator.clipboard.readText(); if (t) input.value = t.trim(); } catch(e) { showToast('Нет доступа к буферу','warning'); }
 });
-
 favBtn.addEventListener('click', () => {
   if (!currentProfile) { showToast('Сначала загрузите профиль', 'warning'); return; }
-  const favs = getFavorites();
-  const id = currentProfile.steamid;
+  const favs = getFavorites(); const id = currentProfile.steamid;
   const idx = favs.findIndex(x => x.id === id);
   if (idx >= 0) { favs.splice(idx, 1); showToast('Удалено из избранного', 'info', 1500); }
   else { favs.push({id, name: currentProfile.personaname}); showToast('Добавлено в избранное', 'success', 1500); }
   safeStorage(() => localStorage.setItem(FAV_KEY, JSON.stringify(favs)));
-  renderFavorites();
-  haptic('medium'); soundClick();
+  renderFavorites(); haptic('medium'); soundClick();
 });
-
 backBtn.addEventListener('click', () => {
   if (profileStack.length === 0) return;
   haptic('medium'); soundClick();
@@ -1518,43 +1400,27 @@ backBtn.addEventListener('click', () => {
   if (!prev) { backBtn.classList.remove('visible'); return; }
   backBtn.classList.toggle('visible', profileStack.length > 0);
   _breadcrumbPath = _breadcrumbPath.slice(0, -1); renderBreadcrumbs(_breadcrumbPath);
-  input.value = prev;
-  loadProfile(prev, true, true);
+  input.value = prev; loadProfile(prev, true, true);
 });
-
-/* Sort / show all */
 document.querySelectorAll('.filter-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     haptic('light'); soundClick();
     document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    gamesSortMode = btn.dataset.sort;
-    const seg = document.getElementById('seg');
-    const idx = ['hours','name','appid'].indexOf(gamesSortMode);
+    btn.classList.add('active'); gamesSortMode = btn.dataset.sort;
+    const seg = document.getElementById('seg'); const idx = ['hours','name','appid'].indexOf(gamesSortMode);
     if (seg) seg.style.setProperty('--si', idx);
     renderTopGames();
   });
 });
-document.getElementById('show-all-games').addEventListener('click', () => {
-  haptic('light'); soundClick();
-  gamesShowAll = !gamesShowAll;
-  renderTopGames();
-});
-
-/* Common */
+document.getElementById('show-all-games').addEventListener('click', () => { haptic('light'); soundClick(); gamesShowAll = !gamesShowAll; renderTopGames(); });
 document.getElementById('common-btn').addEventListener('click', () => {
   const other = document.getElementById('common-id').value.trim();
   if (!other) { showToast('Введите SteamID друга', 'warning'); return; }
-  haptic('medium'); soundClick();
-  findCommonGames(other);
+  haptic('medium'); soundClick(); findCommonGames(other);
 });
-
-/* Compare */
 document.getElementById('compare-btn').addEventListener('click', async () => {
   const ids = [currentProfile?.steamid || ''];
-  ['compare-id2','compare-id3','compare-id4','compare-id5'].forEach(id => {
-    const v = document.getElementById(id).value.trim(); if (v) ids.push(v);
-  });
+  ['compare-id2','compare-id3','compare-id4','compare-id5'].forEach(id => { const v = document.getElementById(id).value.trim(); if (v) ids.push(v); });
   if (ids.length < 2) { showToast('Нужно минимум 2 профиля', 'warning'); return; }
   const el = document.getElementById('compare-content');
   el.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
@@ -1576,15 +1442,9 @@ document.getElementById('compare-btn').addEventListener('click', async () => {
       </div>`).join('')}</div>`;
   } catch(e) { el.innerHTML = `<div class="error">${escapeHtml(e.message)}</div>`; }
 });
-
-/* Refresh */
 document.getElementById('refresh-btn').addEventListener('click', () => {
-  if (!currentLoadedId) return;
-  haptic('medium'); soundClick();
-  loadProfile(currentLoadedId, true, false);
+  if (!currentLoadedId) return; haptic('medium'); soundClick(); loadProfile(currentLoadedId, true, false);
 });
-
-/* Share */
 document.getElementById('share-btn').addEventListener('click', async () => {
   if (!currentProfile) return;
   haptic('medium'); soundClick();
@@ -1594,11 +1454,8 @@ document.getElementById('share-btn').addEventListener('click', async () => {
   const ok = await copyText(text);
   showToast(ok ? 'Ссылка скопирована' : 'Не удалось скопировать', ok ? 'success' : 'error');
 });
-
-/* Export */
 function downloadFile(content, name, type) {
-  const blob = new Blob([content], {type});
-  const url = URL.createObjectURL(blob);
+  const blob = new Blob([content], {type}); const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = name;
   document.body.appendChild(a); a.click();
   setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 100);
@@ -1616,20 +1473,15 @@ document.getElementById('export-json').addEventListener('click', () => {
   downloadFile(JSON.stringify(currentData, null, 2), 'steam_stats.json', 'application/json');
   showToast('JSON скачан', 'success');
 });
-
-/* Collapse cards */
 const collapsedState = getCollapsed();
 document.querySelectorAll('.section-title').forEach(t => {
   const card = t.parentElement; const key = card.dataset.section;
   if (key && collapsedState[key]) card.classList.add('collapsed');
   t.addEventListener('click', () => {
-    haptic('light'); soundClick();
-    card.classList.toggle('collapsed');
+    haptic('light'); soundClick(); card.classList.toggle('collapsed');
     if (key) { collapsedState[key] = card.classList.contains('collapsed'); setCollapsed(collapsedState); }
   });
 });
-
-/* Pull-to-refresh */
 let tsStart = 0, pulling = false;
 const pullIndicator = document.getElementById('pull-indicator');
 document.addEventListener('touchstart', e => { if (window.scrollY === 0) { tsStart = e.touches[0].clientY; pulling = true; } }, {passive:true});
@@ -1640,18 +1492,14 @@ document.addEventListener('touchmove', e => {
 }, {passive:true});
 document.addEventListener('touchend', () => {
   if (pullIndicator.classList.contains('active')) {
-    pullIndicator.classList.remove('active');
-    haptic('medium'); soundClick();
+    pullIndicator.classList.remove('active'); haptic('medium'); soundClick();
     if (currentLoadedId) loadProfile(currentLoadedId, true, false);
   }
   pulling = false;
 }, {passive:true});
-
-/* Boot */
 const lastId = safeStorage(() => localStorage.getItem('steam_last_id'));
 if (lastId) input.value = lastId;
-renderHistory();
-renderFavorites();
+renderHistory(); renderFavorites();
 setTimeout(() => document.documentElement.classList.remove('booting'), 1500);
 setTimeout(() => { const s = document.getElementById('splash'); if (s) s.remove(); }, 2200);
 </script>
